@@ -325,18 +325,34 @@ static void hi_redirect(raster *s, uint32_t fbaddr) {
 }
 
 /* Copy the drawn area (high resolution pixels, far edge excluded) back. */
-static void hi_write_back(const raster *s, int x0, int y0, int x1, int y1) {
+typedef struct { const raster *s; int x0, y0, x1, y1; } back_job;
+
+static void back_band(void *ctx, int band, int nbands) {
+    const back_job *j = (const back_job *)ctx;
+    const raster *s = j->s;
+    const int x0 = j->x0, y0 = j->y0, x1 = j->x1, y1 = j->y1;
     const int k = s->scale;
     for (int y = (y0 + k - 1) / k; y * k < y1; y++) {
+        if (nbands > 1 && (y / BAND_ROWS) % nbands != band) continue;
         const uint32_t *src = (const uint32_t *)(const void *)s->fb + (size_t)y * k * s->fbw;
         if (s->gfmt == 3) {
             uint32_t *d = (uint32_t *)(void *)s->gfb + (size_t)y * s->gfbw;
             for (int x = (x0 + k - 1) / k; x * k < x1; x++) d[x] = src[x * k];
         } else {
             uint16_t *d = (uint16_t *)(void *)s->gfb + (size_t)y * s->gfbw;
-            for (int x = (x0 + k - 1) / k; x * k < x1; x++) d[x] = to16(src[x * k], s->gfmt);
+            const int from = (x0 + k - 1) / k, to = (x1 + k - 1) / k;
+            /* One loop per format, so the compiler can vectorise it. */
+            if (s->gfmt == 0) for (int x = from; x < to; x++) d[x] = to16(src[x * k], 0);
+            else if (s->gfmt == 1) for (int x = from; x < to; x++) d[x] = to16(src[x * k], 1);
+            else for (int x = from; x < to; x++) d[x] = to16(src[x * k], 2);
         }
     }
+}
+
+static void hi_write_back(const raster *s, int x0, int y0, int x1, int y1) {
+    back_job j = { s, x0, y0, x1, y1 };
+    if (g_bands > 1 && (x1 - x0) * (y1 - y0) >= 40000) g_run(back_band, &j);
+    else back_band(&j, 0, 1);
 }
 
 static int setup(const psp_draw_state *st, raster *s) {
@@ -421,12 +437,18 @@ static inline uint32_t sample(const raster *s, float u, float v) {
     int x0 = wrap(x, t->w, s->clampu), x1 = wrap(x + 1, t->w, s->clampu);
     int y0 = wrap(y, t->h, s->clampv) * t->w, y1 = wrap(y + 1, t->h, s->clampv) * t->w;
     uint32_t a = t->px[y0 + x0], b = t->px[y0 + x1], c = t->px[y1 + x0], d = t->px[y1 + x1];
+    if (a == b && a == c && a == d) return a;
+    /* Two channels per 64 bit multiply, 32 bits each: same result as one by one. */
+#define PAIR(p, sh) ((uint64_t)(((p) >> (sh)) & 255u) | (uint64_t)(((p) >> ((sh) + 16)) & 255u) << 32)
     uint32_t out = 0;
-    for (int k = 0; k < 32; k += 8) {
-        int top = (int)((a >> k) & 255) * (256 - ax) + (int)((b >> k) & 255) * ax;
-        int bot = (int)((c >> k) & 255) * (256 - ax) + (int)((d >> k) & 255) * ax;
-        out |= (uint32_t)((top * (256 - ay) + bot * ay) >> 16) << k;
+    for (int sh = 0; sh < 16; sh += 8) {
+        const uint64_t top = PAIR(a, sh) * (uint64_t)(256 - ax) + PAIR(b, sh) * (uint64_t)ax;
+        const uint64_t bot = PAIR(c, sh) * (uint64_t)(256 - ax) + PAIR(d, sh) * (uint64_t)ax;
+        const uint64_t mix = top * (uint64_t)(256 - ay) + bot * (uint64_t)ay;
+        out |= (uint32_t)((mix >> 16) & 255u) << sh;
+        out |= (uint32_t)((mix >> 48) & 255u) << (sh + 16);
     }
+#undef PAIR
     return out;
 }
 
@@ -646,11 +668,128 @@ static void clear_rect(const raster *s, const rect *q) {
         if (keep == 0xFFFFFFFFu) continue;
         if (s->fbfmt == 3) {
             uint32_t *p = (uint32_t *)(void *)s->fb + y * s->fbw;
-            for (int x = q->x0; x < q->x1; x++) p[x] = (p[x] & keep) | (q->col & ~keep);
+            if (!keep) for (int x = q->x0; x < q->x1; x++) p[x] = q->col;
+            else for (int x = q->x0; x < q->x1; x++) p[x] = (p[x] & keep) | (q->col & ~keep);
         } else {
             uint16_t *p = (uint16_t *)(void *)s->fb + y * s->fbw;
             if (!keep16) for (int x = q->x0; x < q->x1; x++) p[x] = set16;
             else for (int x = q->x0; x < q->x1; x++) p[x] = (uint16_t)((p[x] & keep16) | set16);
+        }
+    }
+}
+
+/* src over dst as in fill_rect, red and blue in one multiply. The two weights
+ * add up to 256, so no channel can carry into the next. */
+static inline uint32_t over_pixel(uint32_t c, uint32_t dst) {
+    const uint32_t a = c >> 24, na = 255 - a, sf = a + (a >> 7), df = na + (na >> 7);
+    const uint32_t rb = ((((c & 0x00FF00FFu) * sf) >> 8) & 0x00FF00FFu) +
+                        ((((dst & 0x00FF00FFu) * df) >> 8) & 0x00FF00FFu);
+    const uint32_t g = ((((c & 0x0000FF00u) * sf) >> 8) & 0x0000FF00u) +
+                       ((((dst & 0x0000FF00u) * df) >> 8) & 0x0000FF00u);
+    return rb | g | (c & 0xFF000000u);
+}
+
+/* The two fills that make up nearly all of the 2D drawing, into a 16 bit
+ * buffer with no blending or the usual "source over". Same result, pixel for
+ * pixel, as the general loop in fill_rect. */
+
+/* One colour over a rectangle. A channel of the result depends only on the
+ * same channel underneath, so it comes from a small table. */
+static void flat32(const raster *s, const rect *q) {
+    const int zt = s->ztest && s->zfunc != 1, blended = s->blend && CA(q->col) != 255;
+    for (int y = q->y0; y < q->y1; y++) {
+        if (!mine(s, y)) continue;
+        const uint16_t *zp = zt ? s->zb + y * s->zbw : NULL;
+        uint16_t *zw = s->zwrite ? s->zb + y * s->zbw : NULL;
+        uint32_t *p = (uint32_t *)(void *)s->fb + y * s->fbw;
+        if (!zp) {                      /* plain loops, so they vectorise */
+            if (zw) for (int x = q->x0; x < q->x1; x++) zw[x] = (uint16_t)q->z;
+            if (blended) for (int x = q->x0; x < q->x1; x++) p[x] = over_pixel(q->col, p[x]);
+            else for (int x = q->x0; x < q->x1; x++) p[x] = q->col;
+            continue;
+        }
+        for (int x = q->x0; x < q->x1; x++) {
+            if (!compare(s->zfunc, q->z, zp[x])) continue;
+            if (zw) zw[x] = (uint16_t)q->z;
+            p[x] = blended ? over_pixel(q->col, p[x]) : q->col;
+        }
+    }
+}
+
+static void flat16(const raster *s, const rect *q) {
+    static const uint16_t MASK[3][4] = { { 0x001F, 0x07E0, 0xF800, 0 },
+                                         { 0x001F, 0x03E0, 0x7C00, 0x8000 },
+                                         { 0x000F, 0x00F0, 0x0F00, 0xF000 } };
+    static const uint8_t SHIFT[3][3] = { { 0, 5, 11 }, { 0, 5, 10 }, { 0, 4, 8 } };
+    const int fmt = s->fbfmt, a = CA(q->col), na = 255 - a;
+    const int sf = a + (a >> 7), df = na + (na >> 7);
+    const int zt = s->ztest && s->zfunc != 1, blended = s->blend && a != 255;
+    uint16_t lut[3][64], fixed = to16(q->col, fmt);
+
+    if (blended) {
+        for (int c = 0; c < 3; c++) {
+            const int shift = SHIFT[fmt][c], n = MASK[fmt][c] >> shift;
+            for (int i = 0; i <= n; i++) {
+                const uint32_t dst = from16((uint32_t)i << shift, fmt);
+                const uint32_t o = rgba(((CR(q->col) * sf) >> 8) + ((CR(dst) * df) >> 8),
+                                        ((CG(q->col) * sf) >> 8) + ((CG(dst) * df) >> 8),
+                                        ((CB(q->col) * sf) >> 8) + ((CB(dst) * df) >> 8), a);
+                lut[c][i] = (uint16_t)(to16(o, fmt) & MASK[fmt][c]);
+            }
+        }
+        fixed &= MASK[fmt][3];
+    }
+    const int sg = SHIFT[fmt][1], sb = SHIFT[fmt][2];
+    const int mr = MASK[fmt][0], mg = MASK[fmt][1] >> sg, mb = MASK[fmt][2] >> sb;
+
+    for (int y = q->y0; y < q->y1; y++) {
+        if (!mine(s, y)) continue;
+        const uint16_t *zp = zt ? s->zb + y * s->zbw : NULL;
+        uint16_t *zw = s->zwrite ? s->zb + y * s->zbw : NULL;
+        uint16_t *p = (uint16_t *)(void *)s->fb + y * s->fbw;
+        for (int x = q->x0; x < q->x1; x++) {
+            if (zp && !compare(s->zfunc, q->z, zp[x])) continue;
+            if (zw) zw[x] = (uint16_t)q->z;
+            const uint32_t d = p[x];
+            p[x] = blended ? (uint16_t)(lut[0][d & mr] | lut[1][(d >> sg) & mg] |
+                                        lut[2][(d >> sb) & mb] | fixed)
+                           : fixed;
+        }
+    }
+}
+
+/* Unfiltered texels passed straight through. */
+static inline void copy_as(const raster *s, const rect *q, int fmt) {
+    const texture *t = s->tex;
+    const int zt = s->ztest && s->zfunc != 1;
+    const uint32_t force = s->talpha ? 0u : 0xFF000000u;
+    const int du16 = (int)lrintf(q->du * 65536.0f);
+    const int64_t first = (int64_t)floor((double)(q->u0 + ((float)q->x0 + 0.5f - q->ox) * q->du) * 65536.0);
+    const int64_t last = first + (int64_t)du16 * (q->x1 - 1 - q->x0);
+    const int inside = first >= 0 && last >= 0 && (first >> 16) < t->w && (last >> 16) < t->w;
+    uint8_t pass[256];
+    for (int a = 0; a < 256; a++)
+        pass[a] = (uint8_t)(!s->atest || compare(s->afunc, a & s->amask, s->aref));
+
+    for (int y = q->y0; y < q->y1; y++) {
+        if (!mine(s, y)) continue;
+        const float v = q->v0 + ((float)y + 0.5f - q->oy) * q->dv;
+        const uint32_t *row = t->px + (size_t)wrap((int)floorf(v), t->h, s->clampv) * (size_t)t->w;
+        const uint16_t *zp = zt ? s->zb + y * s->zbw : NULL;
+        uint16_t *zw = s->zwrite ? s->zb + y * s->zbw : NULL;
+        uint16_t *p = (uint16_t *)(void *)s->fb + y * s->fbw;
+        uint32_t *p32 = (uint32_t *)(void *)s->fb + y * s->fbw;
+        int64_t u16 = first;
+        for (int x = q->x0; x < q->x1; x++, u16 += du16) {
+            if (zp && !compare(s->zfunc, q->z, zp[x])) continue;
+            const int u = (int)(u16 >> 16);
+            uint32_t c = row[inside ? u : wrap(u, t->w, s->clampu)] | force;
+            const int a = CA(c);
+            if (!pass[a]) continue;
+            if (zw) zw[x] = (uint16_t)q->z;
+            if (s->blend && a != 255) c = over_pixel(c, fmt == 3 ? p32[x] : from16(p[x], fmt));
+            if (fmt == 3) p32[x] = c;
+            else p[x] = to16(c, fmt);
         }
     }
 }
@@ -670,6 +809,23 @@ static void fill_rect(const raster *s, const rect *q) {
     /* Source alpha over (1 - source alpha), the usual 2D blend. */
     const int over = s->blend && s->sfac == 2 && s->dfac == 3 && s->beq == 0;
     const int du16 = (int)lrintf(q->du * 65536.0f);
+
+    if (!s->pmask && (!s->blend || over) && (!t || (point && copy))) {
+        const uint64_t area = (uint64_t)(q->x1 - q->x0) * (uint64_t)(q->y1 - q->y0);
+        if (!t && s->atest && !compare(s->afunc, CA(q->col) & s->amask, s->aref)) {
+            g_pixels += area;
+            return;
+        }
+        if (t || s->fbfmt == 3 || area > 256) {
+            if (!t && s->fbfmt == 3) flat32(s, q);
+            else if (!t) flat16(s, q);
+            else if (s->fbfmt == 3) copy_as(s, q, 3);
+            else if (s->fbfmt == 1) copy_as(s, q, 1);
+            else copy_as(s, q, s->fbfmt);
+            g_pixels += area;
+            return;
+        }
+    }
 
     for (int y = q->y0; y < q->y1; y++) {
         if (!mine(s, y)) continue;
@@ -912,17 +1068,19 @@ static inline uint32_t opaque_of(uint32_t p, int fmt) {
     return (fmt == 3 ? p : from16(p, fmt)) | 0xFF000000u;
 }
 
-int psp_render_read_display(uint32_t *out, uint32_t base, uint32_t stride, int fmt) {
-    if (!base || !stride || stride > 2048) return 0;
-    const uint32_t addr = PSP_VRAM_BASE | (base & (PSP_VRAM_SIZE - 1) & ~15u);
-    const uint32_t in_vram = (base & 0x1F000000u) == PSP_VRAM_BASE ? addr : base;
-    const uint32_t bpp = fmt == 3 ? 4u : 2u;
-    const uint8_t *src = range(in_vram, (stride * 271u + 480u) * bpp);
-    if (!src) return 0;
-    const hi_target *t = g_scale > 1 && stride == HI_W ? hi_find(in_vram) : NULL;
-    const int k = g_scale, w = 480 * k;
+typedef struct {
+    uint32_t *out; const uint8_t *src; const hi_target *t; uint32_t stride; int fmt;
+} read_job;
 
+static void read_band(void *ctx, int band, int nbands) {
+    const read_job *r = (const read_job *)ctx;
+    uint32_t *out = r->out;
+    const uint8_t *src = r->src;
+    const hi_target *t = r->t;
+    const uint32_t stride = r->stride;
+    const int fmt = r->fmt, k = g_scale, w = 480 * k;
     for (int y = 0; y < 272; y++) {
+        if (nbands > 1 && (y / BAND_ROWS) % nbands != band) continue;
         const uint32_t *s32 = (const uint32_t *)(const void *)src + (size_t)y * stride;
         const uint16_t *s16 = (const uint16_t *)(const void *)src + (size_t)y * stride;
         uint32_t *d = out + (size_t)y * k * w;
@@ -944,6 +1102,19 @@ int psp_render_read_display(uint32_t *out, uint32_t base, uint32_t stride, int f
             }
         }
     }
+}
+
+int psp_render_read_display(uint32_t *out, uint32_t base, uint32_t stride, int fmt) {
+    if (!base || !stride || stride > 2048) return 0;
+    const uint32_t addr = PSP_VRAM_BASE | (base & (PSP_VRAM_SIZE - 1) & ~15u);
+    const uint32_t in_vram = (base & 0x1F000000u) == PSP_VRAM_BASE ? addr : base;
+    const uint32_t bpp = fmt == 3 ? 4u : 2u;
+    const uint8_t *src = range(in_vram, (stride * 271u + 480u) * bpp);
+    if (!src) return 0;
+    const hi_target *t = g_scale > 1 && stride == HI_W ? hi_find(in_vram) : NULL;
+    read_job j = { out, src, t, stride, fmt };
+    if (g_bands > 1) g_run(read_band, &j);
+    else read_band(&j, 0, 1);
     return 1;
 }
 

@@ -41,23 +41,36 @@ static int g_vk;          /* Vulkan aktif (konsol teks sudah ditutup) */
 static PadState g_pad;
 
 /* config.ini di folder game; dibuat dengan nilai bawaan bila belum ada. */
+/* CPU 1,78 GHz (dari 1,02). Sistem menurunkan clock GPU sebagai gantinya; di sini
+ * GPU hanya menampilkan gambar jadi, penggambarannya sendiri di CPU. */
+static void boost_off(void) { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
+
 static void load_config(void) {
-    int scale = 2;
+    int scale = 2, boost = 1;
     FILE *f = fopen(DIR "config.ini", "r");
     if (f) {
         char line[128];
         int v;
-        while (fgets(line, sizeof line, f))
+        while (fgets(line, sizeof line, f)) {
             if (sscanf(line, " resolusi = %d", &v) == 1) scale = v;
+            if (sscanf(line, " boost = %d", &v) == 1) boost = v;
+        }
         fclose(f);
     } else if ((f = fopen(DIR "config.ini", "w")) != NULL) {
         fputs("# Resolusi gambar, kelipatan 480x272 PSP: 1, 2, 3 atau 4.\n"
               "# Makin besar makin berat (2x = 4 kali lebih banyak piksel).\n"
-              "resolusi=2\n", f);
+              "resolusi=2\n"
+              "# boost=1: CPU dinaikkan ke 1,78 GHz (lebih ringan, baterai lebih boros). 0: mati.\n"
+              "boost=1\n", f);
         fclose(f);
     }
     psp_render_set_scale(scale);
     fprintf(stderr, "config: resolusi %d\n", psp_render_scale());
+    if (boost) {
+        const Result rc = appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad);
+        fprintf(stderr, "config: boost CPU %s (0x%x)\n", R_SUCCEEDED(rc) ? "aktif" : "gagal", (unsigned)rc);
+        if (R_SUCCEEDED(rc)) atexit(boost_off);
+    } else fprintf(stderr, "config: boost CPU mati\n");
 }
 
 /* L + R + Minus: simpan memori PSP ke dump.bin untuk mencari bug gambar. Isinya
