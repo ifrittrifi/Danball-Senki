@@ -28,8 +28,12 @@ Buka hbmenu lewat sebuah game sambil menahan R. Catatan ada di `sdmc:/switch/Dan
 
 ## Renderer
 
-Vulkan (NVK) lewat [MesaBO2-Switch](https://github.com/ifrittrifi/MesaBO2-Switch). Saat ini baru
-`Danball-Senki-vk.nro`: uji layar (warna berganti + FPS, log di `vulkan.log`), belum menggambar game.
+Vulkan (NVK) lewat [MesaBO2-Switch](https://github.com/ifrittrifi/MesaBO2-Switch). Gambar PSP masih
+dibuat rasterizer CPU yang sederhana, lalu ditampilkan lewat Vulkan.
+
+- Layar biru tua: game belum memilih framebuffer.
+- Layar merah tua: game berhenti (lihat `Danball-Senki.log`).
+- Keluar: tekan **+** dan **-** bersamaan.
 
 ## Build sendiri
 

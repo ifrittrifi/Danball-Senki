@@ -9,24 +9,9 @@ permissions:
 
 jobs:
   nro:
-    name: Danball-Senki.nro (Switch)
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    container: devkitpro/devkita64:latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: make -f switch/Makefile -j"$(nproc)"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Danball-Senki-nro
-          path: out/nx/Danball-Senki.nro
-          if-no-files-found: error
-          retention-days: 7
-
-  vulkan:
-    name: Danball-Senki-vk.nro (uji MesaBO2)
+    name: Danball-Senki.nro (Switch, Vulkan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -46,12 +31,12 @@ jobs:
             devkitpro/devkita64:latest sh -euc '
               dkp-pacman -S --needed --noconfirm switch-cmake switch-zlib switch-libexpat >/dev/null
               export DEVKITPRO=/opt/devkitpro
-              cmake -S /src/switch/vk -B /out/vk -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DMESABO2_ROOT=/src/mesabo2 -DMESA_SDK=/mesa-sdk
-              cmake --build /out/vk -j"$(nproc)"'
+              cmake -S /src/switch -B /out/nx -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DMESABO2_ROOT=/src/mesabo2 -DMESA_SDK=/mesa-sdk
+              cmake --build /out/nx -j"$(nproc)"'
       - uses: actions/upload-artifact@v4
         with:
-          name: Danball-Senki-vk-nro
-          path: ${{ runner.temp }}/out/vk/Danball-Senki-vk.nro
+          name: Danball-Senki-nro
+          path: ${{ runner.temp }}/out/nx/Danball-Senki.nro
           if-no-files-found: error
           retention-days: 7
 

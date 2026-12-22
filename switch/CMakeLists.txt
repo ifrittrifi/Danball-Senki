@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.20)
+project(danball_senki C CXX)
+
+# MESABO2_ROOT: folder repo MesaBO2-Switch. MESA_SDK: keluaran tools/fetch-sdk.sh miliknya.
+include(${MESABO2_ROOT}/cmake/MesaBO2Switch.cmake)
+
+get_filename_component(ROOT ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
+set(P ${ROOT}/third_party/psprecomp)
+file(GLOB GENERATED ${ROOT}/generated/*.c)
+
+add_executable(Danball-Senki
+    main.c vk_present.c
+    ${P}/src/cpu.c ${P}/src/mem.c ${P}/src/dispatch.c ${P}/src/ctors.c ${P}/src/render.c ${P}/src/vfpu.c
+    ${P}/src/hle/hle.c ${P}/src/hle/sysmem.c ${P}/src/hle/threadman.c ${P}/src/hle/display.c
+    ${P}/src/hle/ge.c ${P}/src/hle/sascore.c ${P}/src/hle/iofilemgr.c ${P}/src/hle/misc.c
+    ${GENERATED})
+set_target_properties(Danball-Senki PROPERTIES C_STANDARD 11 C_EXTENSIONS ON LINKER_LANGUAGE CXX)
+target_include_directories(Danball-Senki PRIVATE ${P}/include ${ROOT}/generated)
+target_compile_definitions(Danball-Senki PRIVATE __SWITCH__ _GNU_SOURCE PSP_MEM_FAST)
+# -foptimize-sibling-calls: lompatan antar fungsi hasil terjemahan tidak boleh menumpuk stack.
+target_compile_options(Danball-Senki PRIVATE -O1 -g0 -w -ffp-contract=off -fno-strict-aliasing -fwrapv
+    -foptimize-sibling-calls -fno-var-tracking "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/nx_compat.h")
+target_link_libraries(Danball-Senki PRIVATE MesaBO2::Runtime)
+
+nx_generate_nacp(dsw.nacp NAME "Danball Senki W" AUTHOR "homebrew" VERSION "0.1")
+nx_create_nro(Danball-Senki NACP dsw.nacp ICON ${CMAKE_CURRENT_LIST_DIR}/icon.jpg)

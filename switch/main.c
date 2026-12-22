@@ -8,10 +8,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "vk_present.h"
+
 #define DIR "sdmc:/switch/Danball-Senki/"
 
 void psp_recomp_register(void);
 void psp_threadman_run(void);
+void psp_set_vblank_hook(void (*fn)(void));
 
 static void wait_exit(const char *msg) {
     PadState pad;
@@ -25,10 +28,27 @@ static void wait_exit(const char *msg) {
     }
 }
 
+static int g_vk;          /* Vulkan aktif (konsol teks sudah ditutup) */
+static PadState g_pad;
+
+static void quit_game(void) {
+    exit(0);                  /* vkp_shutdown lewat atexit */
+}
+
+/* Satu frame: tampilkan, lalu cek tombol keluar (+ dan - bersamaan). */
+static void frame(int stopped) {
+    if (!appletMainLoop()) quit_game();
+    padUpdate(&g_pad);
+    const u64 held = padGetButtons(&g_pad);
+    if ((held & HidNpadButton_Plus) && (held & HidNpadButton_Minus)) quit_game();
+    vkp_present(stopped);
+}
+
+static void on_vblank(void) { frame(0); }
+
 void psp_unimplemented(uint32_t addr, const char *what) {
     fprintf(stderr, "UNIMPLEMENTED at 0x%08X: %s\n", addr, what);
-    wait_exit("Instruksi belum didukung. Lihat Danball-Senki.log.");
-    consoleExit(NULL);
+    if (g_vk) for (;;) frame(1);      /* layar merah sampai pemain keluar */
     exit(3);
 }
 
@@ -79,12 +99,23 @@ int main(void) {
         psp_cpu.r[28] = 0x08DDDA30;   /* gp, dari module info */
         psp_cpu.r[29] = 0x09FFF000;
         psp_cpu.r[31] = 0;
-        printf("Menjalankan... log: " DIR "Danball-Senki.log\n");
-        consoleUpdate(NULL);
+        consoleExit(NULL);            /* jendela dipakai Vulkan */
+        if (vkp_init() != 0) {
+            vkp_shutdown();
+            consoleInit(NULL);
+            wait_exit("Vulkan gagal. Lihat Danball-Senki.log.");
+            consoleExit(NULL);
+            return 1;
+        }
+        g_vk = 1;
+        atexit(vkp_shutdown);
+        padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+        padInitializeDefault(&g_pad);
+        psp_set_vblank_hook(on_vblank);
         psp_dispatch(0x08806480);
         psp_threadman_run();
         psp_hle_dump_recent(stderr);
-        wait_exit("Selesai. Lihat Danball-Senki.log.");
+        for (;;) frame(1);
     }
     consoleExit(NULL);
     return 0;
