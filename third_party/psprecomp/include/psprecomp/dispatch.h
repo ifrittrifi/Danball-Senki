@@ -36,6 +36,10 @@ psp_fn_t psp_lookup(uint32_t addr);
  * (below) rather than crashing, so bring-up gets a report naming the address
  * instead of an access violation. */
 void psp_dispatch(uint32_t addr);
+/* Run an untranslated function from guest memory (src/interp.c); 0 if `addr`
+ * cannot be code. psp_miss reports an address that nothing can run. */
+int  psp_interp(uint32_t addr);
+void psp_miss(uint32_t addr);
 void psp_unregister_range(uint32_t lo, uint32_t hi);
 
 /* Guaranteed tail calls between recompiled functions.

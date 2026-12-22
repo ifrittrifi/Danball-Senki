@@ -137,10 +137,9 @@ static int decode_block(sas_voice *v) {
         v->loop_next = 0;
         v->pos = v->loop_pos;
     }
-    if (v->pos + 16 > v->vag_size) {
-        if (!v->loop) return 0;
-        v->pos = v->loop_pos;
-    }
+    /* The data ends the voice even in loop mode: only the flag-3 block above
+     * loops back. Restarting here replayed every one-shot sound for ever. */
+    if (v->pos + 16 > v->vag_size) return 0;
 
     uint32_t at = v->vag_addr + v->pos;
     uint8_t hdr   = psp_read8(at);
@@ -151,11 +150,7 @@ static int decode_block(sas_voice *v) {
     if (filter > 4) filter = 0;          /* out of range: treat as no prediction */
 
     /* Flag 7 marks the end of the sample. */
-    if (flags == 7) {
-        if (!v->loop || v->pos == v->loop_pos) return 0;
-        v->pos = v->loop_pos;
-        return decode_block(v);
-    }
+    if (flags == 7) return 0;
     if (flags == 6) v->loop_pos = v->pos;
     if (flags == 3 && v->loop) v->loop_next = 1;
 

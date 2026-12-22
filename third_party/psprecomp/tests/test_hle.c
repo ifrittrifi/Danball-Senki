@@ -402,6 +402,40 @@ static void test_sas_grain_pcm(void) {
     CHECK(psp_read16(OUT + 1023 * 4) == 0, "the whole grain is rewritten");
 }
 
+static void test_sas_loop_mode_ends(void) {
+    const uint32_t VAG = 0x08850000u, OUT = 0x08860000u;
+    psp_sas_reset();
+    call5(psp_nid("__sceSasInit"), 0, 256, 32, 0, 44100);
+    for (int i = 0; i < 16; i++) psp_write8(VAG + i, i < 2 ? 0 : 0x11);   /* one block, no loop flags */
+    psp_cpu.r[PSP_REG_T0] = 1;                                           /* loop mode on */
+    call(psp_nid("__sceSasSetVoice"), 0, 0, VAG, 16);
+    call(psp_nid("__sceSasSetKeyOn"), 0, 0, 0, 0);
+    call(psp_nid("__sceSasCore"), 0, OUT, 0, 0);
+    CHECK(call(psp_nid("__sceSasGetEndFlag"), 0, 0, 0, 0) & 1, "a sample with no loop flags plays once");
+}
+
+static void test_interp(void) {
+    const uint32_t A = 0x08870000u, B = 0x08870100u, RET = 0x08871000u;
+    const uint32_t a[] = {
+        0x27BDFFF0,                                 /* addiu sp, sp, -16 */
+        0xAFBF0000,                                 /* sw ra, 0(sp) */
+        0x0C000000u | ((B >> 2) & 0x03FFFFFF),      /* jal B */
+        0x34050050,                                 /*  ori a1, zero, 0x50 */
+        0x8FBF0000, 0x03E00008, 0x27BD0010 };       /* lw ra; jr ra; addiu sp */
+    const uint32_t b[] = {
+        0x00001021,                                 /* addu v0, zero, zero */
+        0x00451021,                                 /* loop: addu v0, v0, a1 */
+        0x24A5FFFF,                                 /* addiu a1, a1, -1 */
+        0x14A0FFFD,                                 /* bne a1, zero, loop */
+        0x00000000, 0x03E00008, 0x00000000 };
+    for (unsigned i = 0; i < 7; i++) { psp_write32(A + i * 4, a[i]); psp_write32(B + i * 4, b[i]); }
+    const uint32_t sp = psp_cpu.r[PSP_REG_SP];
+    psp_cpu.r[PSP_REG_RA] = RET;
+    psp_dispatch(A);
+    CHECK(psp_cpu.r[PSP_REG_V0] == 80 * 81 / 2, "interpreted call and loop, got %u", psp_cpu.r[PSP_REG_V0]);
+    CHECK(psp_cpu.r[PSP_REG_SP] == sp && psp_cpu.r[PSP_REG_RA] == RET, "stack and ra restored");
+}
+
 static void test_display(void) {
     psp_display_reset();
 
@@ -437,6 +471,8 @@ int main(void) {
     test_ge_infinite_list();
     test_sas_adpcm();
     test_sas_grain_pcm();
+    test_sas_loop_mode_ends();
+    test_interp();
     test_display();
 
     psp_mem_free();

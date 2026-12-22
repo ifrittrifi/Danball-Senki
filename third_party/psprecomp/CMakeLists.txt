@@ -34,7 +34,7 @@ endif()
 add_library(psprecomp STATIC
     src/cpu.c
     src/mem.c
-    src/dispatch.c src/ovl.c
+    src/dispatch.c src/ovl.c src/interp.c
     src/ctors.c
     src/render.c src/ge_xform.c
     src/vfpu.c

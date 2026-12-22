@@ -222,6 +222,11 @@ void psp_dispatch(uint32_t addr) {
         return;
     }
 
+    if (psp_interp(addr)) return;
+    psp_miss(addr);
+}
+
+void psp_miss(uint32_t addr) {
     g_misses++;
     /* Aborting by default is deliberate. A silently-ignored indirect call
      * produces a program that runs and is wrong, which is far more expensive
@@ -240,8 +245,7 @@ void psp_dispatch_tail(void) {
     }
     psp_fn_t fn = psp_lookup(addr);
     if (fn) PSP_TAIL(fn());
-    g_misses++;
-    (g_miss ? g_miss : default_miss)(addr);
+    if (!psp_interp(addr)) psp_miss(addr);
 }
 
 uint32_t psp_dispatch_count(void)  { return g_count; }
