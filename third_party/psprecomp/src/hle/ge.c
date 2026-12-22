@@ -63,6 +63,8 @@ typedef struct {
     int      done;
     int cbid, after_signal;
     uint32_t signal_word;   /* argument of the pending SIGNAL */
+    int synced;             /* SIGNAL SYNC seen: the next FINISH/END goes on */
+    int skip_end;
     uint32_t stack[GE_STACK];
     int sp;                 /* kept here: a CALL may span a stall */
 } ge_queue;
@@ -234,6 +236,7 @@ static void run_list(ge_queue *q) {
             break;
 
         case GE_END:
+            if (q->skip_end) { q->skip_end = 0; break; }   /* END of a sync FINISH */
             if (q->after_signal) {
                 /* SIGNAL behaviours 0x10-0x12 are a jump, call and return
                  * (sceGuCallList uses them in call mode 1); the END carries
@@ -248,6 +251,10 @@ static void run_list(ge_queue *q) {
             }
             /* fall through */
         case GE_FINISH:
+            /* SIGNAL SYNC, END, FINISH, END is a memory barrier: the list
+             * goes on. sceGu's image copy queue uses it between copies, and
+             * stopping there lost every copy after the first one. */
+            if (cmd == GE_FINISH && q->synced) { q->synced = 0; q->skip_end = 1; break; }
             if (cmd == GE_FINISH) { g_ge.finishes++; raise_callback(q, 1, arg & 0xFFFF); }
             q->done = 1;
             return;
@@ -255,7 +262,8 @@ static void run_list(ge_queue *q) {
         case GE_SIGNAL:
             {
                 const uint32_t how = (arg >> 16) & 0xFF;
-                if (how < 0x10 || how > 0x12) raise_callback(q, 0, arg & 0xFFFF);
+                if (how == 0x08) q->synced = 1;        /* never calls user code */
+                else if (how < 0x10 || how > 0x12) raise_callback(q, 0, arg & 0xFFFF);
             }
             q->signal_word = arg;
             /* END berikutnya milik sinyal ini, walau baru tiba setelah stall maju. */
