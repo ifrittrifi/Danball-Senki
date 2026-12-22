@@ -256,6 +256,8 @@ typedef struct {
     int blend, sfac, dfac, beq; uint32_t sfix, dfix;
     int fog; uint32_t fogc;
     int clear, ccolor, calpha, cdepth;
+    /* The stencil lives in the alpha channel of the colour buffer. */
+    int stest, sfunc, sref, smask, sfail, zfail, zpass, sfmt;
     uint32_t pmask;
     int gouraud;
     int band, nbands;            /* draw only the rows this band owns */
@@ -400,6 +402,11 @@ static int setup(const psp_draw_state *st, raster *s) {
     s->gouraud = r[0x50] & 1;
     if (s->clear) return 1;
 
+    s->stest = r[0x24] & 1;
+    s->sfunc = r[0xDC] & 7; s->sref = (r[0xDC] >> 8) & 255; s->smask = (r[0xDC] >> 16) & 255;
+    s->sfail = r[0xDD] & 7; s->zfail = (r[0xDD] >> 8) & 7; s->zpass = (r[0xDD] >> 16) & 7;
+    s->sfmt = r[0xD2] & 3;
+
     s->tex = (r[0x1E] & 1) ? get_texture(st) : NULL;
     s->clampu = r[0xC7] & 1; s->clampv = (r[0xC7] >> 8) & 1;
     s->linear = (r[0xC6] >> 8) & 1;
@@ -539,11 +546,42 @@ static inline uint32_t blend(const raster *s, uint32_t src, uint32_t dst) {
     return rgba(out[0], out[1], out[2], CA(src));
 }
 
+/* The stencil value after `op`, in the precision of the guest buffer. */
+static inline int stencil_op(const raster *s, int op, int a) {
+    const int step = s->sfmt == 1 ? 255 : s->sfmt == 2 ? 17 : 1;
+    int v;
+    switch (op) {
+    case 1: v = 0; break;
+    case 2: v = s->sref; break;
+    case 3: v = 255 - a; break;
+    case 4: v = clamp255(a + step); break;
+    case 5: v = clamp255(a - step); break;
+    default: return a;
+    }
+    if (s->sfmt == 1) v = v & 0x80 ? 255 : 0;
+    else if (s->sfmt == 2) v = (v >> 4) * 17;
+    return v;
+}
+
+/* A fragment that failed a test still updates the stencil. */
+static void stencil_fail(const raster *s, int x, int y, int op) {
+    if (!op || s->sfmt == 0) return;
+    if (s->fbfmt == 3) {
+        uint32_t *p = (uint32_t *)(void *)s->fb + y * s->fbw + x;
+        *p = (*p & 0x00FFFFFFu) | (uint32_t)stencil_op(s, op, (int)(*p >> 24)) << 24;
+    } else {
+        uint16_t *p = (uint16_t *)(void *)s->fb + y * s->fbw + x;
+        const uint32_t d = from16(*p, s->fbfmt);
+        *p = to16((d & 0x00FFFFFFu) | (uint32_t)stencil_op(s, op, (int)(d >> 24)) << 24, s->fbfmt);
+    }
+}
+
 static inline void pixel(const raster *s, int x, int y, int z, float u, float v,
                          uint32_t col, float fog) {
     uint16_t *zp = s->zb ? s->zb + y * s->zbw + x : NULL;
     if (z < 0) z = 0; else if (z > 65535) z = 65535;
-    if (s->ztest && !compare(s->zfunc, z, *zp)) return;
+    const int hidden = s->ztest && !compare(s->zfunc, z, *zp);
+    if (hidden && !s->stest) return;
 
     uint32_t c = col;
     if (s->tex) c = texfunc(s, sample(s, u, v), c);
@@ -554,10 +592,18 @@ static inline void pixel(const raster *s, int x, int y, int z, float u, float v,
             c = rgba((CR(c) * f + CR(s->fogc) * (256 - f)) >> 8, (CG(c) * f + CG(s->fogc) * (256 - f)) >> 8,
                      (CB(c) * f + CB(s->fogc) * (256 - f)) >> 8, CA(c));
     }
+    if (s->stest) {
+        const uint32_t d = s->fbfmt == 3 ? ((const uint32_t *)(const void *)s->fb)[y * s->fbw + x]
+                         : from16(((const uint16_t *)(const void *)s->fb)[y * s->fbw + x], s->fbfmt);
+        const int a = s->sfmt == 0 ? 0 : (int)(d >> 24);
+        if (!compare(s->sfunc, s->sref & s->smask, a & s->smask)) { stencil_fail(s, x, y, s->sfail); return; }
+        if (hidden) { stencil_fail(s, x, y, s->zfail); return; }
+    }
     if (s->zwrite) *zp = (uint16_t)z;
 
     uint32_t dst = 0;
-    int need_dst = s->blend || s->pmask || (s->clear && !(s->ccolor && s->calpha));
+    /* Outside clear mode the fragment's alpha never reaches the buffer. */
+    int need_dst = !s->clear || !(s->ccolor && s->calpha);
     if (s->fbfmt == 3) {
         uint32_t *p = (uint32_t *)(void *)s->fb + y * s->fbw + x;
         if (need_dst) dst = *p;
@@ -565,7 +611,11 @@ static inline void pixel(const raster *s, int x, int y, int z, float u, float v,
         if (s->clear) {
             if (!s->ccolor) c = (c & 0xFF000000u) | (dst & 0xFFFFFF);
             if (!s->calpha) c = (c & 0xFFFFFF) | (dst & 0xFF000000u);
-        } else if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
+        } else {
+            const int a = s->stest ? stencil_op(s, s->zpass, (int)(dst >> 24)) : (int)(dst >> 24);
+            c = (c & 0x00FFFFFFu) | (uint32_t)a << 24;
+            if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
+        }
         *p = c;
     } else {
         uint16_t *p = (uint16_t *)(void *)s->fb + y * s->fbw + x;
@@ -574,7 +624,11 @@ static inline void pixel(const raster *s, int x, int y, int z, float u, float v,
         if (s->clear) {
             if (!s->ccolor) c = (c & 0xFF000000u) | (dst & 0xFFFFFF);
             if (!s->calpha) c = (c & 0xFFFFFF) | (dst & 0xFF000000u);
-        } else if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
+        } else {
+            const int a = s->stest ? stencil_op(s, s->zpass, (int)(dst >> 24)) : (int)(dst >> 24);
+            c = (c & 0x00FFFFFFu) | (uint32_t)a << 24;
+            if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
+        }
         *p = to16(c, s->fbfmt);
     }
     g_pixels++;
@@ -699,7 +753,7 @@ static inline uint32_t over_pixel(uint32_t c, uint32_t dst) {
                         ((((dst & 0x00FF00FFu) * df) >> 8) & 0x00FF00FFu);
     const uint32_t g = ((((c & 0x0000FF00u) * sf) >> 8) & 0x0000FF00u) +
                        ((((dst & 0x0000FF00u) * df) >> 8) & 0x0000FF00u);
-    return rb | g | (c & 0xFF000000u);
+    return rb | g | (dst & 0xFF000000u);
 }
 
 /* The two fills that make up nearly all of the 2D drawing, into a 16 bit
@@ -718,13 +772,13 @@ static void flat32(const raster *s, const rect *q) {
         if (!zp) {                      /* plain loops, so they vectorise */
             if (zw) for (int x = q->x0; x < q->x1; x++) zw[x] = (uint16_t)q->z;
             if (blended) for (int x = q->x0; x < q->x1; x++) p[x] = over_pixel(q->col, p[x]);
-            else for (int x = q->x0; x < q->x1; x++) p[x] = q->col;
+            else for (int x = q->x0; x < q->x1; x++) p[x] = (q->col & 0x00FFFFFFu) | (p[x] & 0xFF000000u);
             continue;
         }
         for (int x = q->x0; x < q->x1; x++) {
             if (!compare(s->zfunc, q->z, zp[x])) continue;
             if (zw) zw[x] = (uint16_t)q->z;
-            p[x] = blended ? over_pixel(q->col, p[x]) : q->col;
+            p[x] = blended ? over_pixel(q->col, p[x]) : (q->col & 0x00FFFFFFu) | (p[x] & 0xFF000000u);
         }
     }
 }
@@ -752,6 +806,7 @@ static void flat16(const raster *s, const rect *q) {
         }
         fixed &= MASK[fmt][3];
     }
+    const uint16_t amask = MASK[fmt][3];
     const int sg = SHIFT[fmt][1], sb = SHIFT[fmt][2];
     const int mr = MASK[fmt][0], mg = MASK[fmt][1] >> sg, mb = MASK[fmt][2] >> sb;
 
@@ -764,9 +819,8 @@ static void flat16(const raster *s, const rect *q) {
             if (zp && !compare(s->zfunc, q->z, zp[x])) continue;
             if (zw) zw[x] = (uint16_t)q->z;
             const uint32_t d = p[x];
-            p[x] = blended ? (uint16_t)(lut[0][d & mr] | lut[1][(d >> sg) & mg] |
-                                        lut[2][(d >> sb) & mb] | fixed)
-                           : fixed;
+            p[x] = (uint16_t)((blended ? (lut[0][d & mr] | lut[1][(d >> sg) & mg] | lut[2][(d >> sb) & mb])
+                                       : (fixed & ~amask)) | (d & amask));
         }
     }
 }
@@ -800,7 +854,9 @@ static inline void copy_as(const raster *s, const rect *q, int fmt) {
             const int a = CA(c);
             if (!pass[a]) continue;
             if (zw) zw[x] = (uint16_t)q->z;
-            if (s->blend && a != 255) c = over_pixel(c, fmt == 3 ? p32[x] : from16(p[x], fmt));
+            const uint32_t d = fmt == 3 ? p32[x] : from16(p[x], fmt);
+            if (s->blend && a != 255) c = over_pixel(c, d);
+            else c = (c & 0x00FFFFFFu) | (d & 0xFF000000u);
             if (fmt == 3) p32[x] = c;
             else p[x] = to16(c, fmt);
         }
@@ -823,7 +879,7 @@ static void fill_rect(const raster *s, const rect *q) {
     const int over = s->blend && s->sfac == 2 && s->dfac == 3 && s->beq == 0;
     const int du16 = (int)lrintf(q->du * 65536.0f);
 
-    if (!s->pmask && (!s->blend || over) && (!t || (point && copy))) {
+    if (!s->stest && !s->pmask && (!s->blend || over) && (!t || (point && copy))) {
         const uint64_t area = (uint64_t)(q->x1 - q->x0) * (uint64_t)(q->y1 - q->y0);
         if (!t && s->atest && !compare(s->afunc, CA(q->col) & s->amask, s->aref)) {
             g_pixels += area;
@@ -854,6 +910,13 @@ static void fill_rect(const raster *s, const rect *q) {
         uint32_t *p32 = (uint32_t *)(void *)s->fb + y * s->fbw;
         uint16_t *p16 = (uint16_t *)(void *)s->fb + y * s->fbw;
 
+        if (s->stest) {                     /* rare in 2D: the full pipeline */
+            for (int x = q->x0; x < q->x1; x++, u16 += du16) {
+                const float tu = q->u0 + ((float)x + 0.5f - q->ox) * q->du;
+                pixel(s, x, y, q->z, tu, v, q->col, 1.0f);
+            }
+            continue;
+        }
         for (int x = q->x0; x < q->x1; x++, u16 += du16) {
             if (zp && !compare(s->zfunc, q->z, zp[x])) continue;
             uint32_t c = q->col;
@@ -873,16 +936,18 @@ static void fill_rect(const raster *s, const rect *q) {
                              ((CG(c) * sf) >> 8) + ((CG(dst) * df) >> 8),
                              ((CB(c) * sf) >> 8) + ((CB(dst) * df) >> 8), a);
                 } else c = blend(s, c, dst);
+                c = (c & 0x00FFFFFFu) | (dst & 0xFF000000u);
                 if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
-            } else if (s->pmask) {
+            } else {
                 const uint32_t dst = s->fbfmt == 3 ? p32[x] : from16(p16[x], s->fbfmt);
-                c = (c & ~s->pmask) | (dst & s->pmask);
+                c = (c & 0x00FFFFFFu) | (dst & 0xFF000000u);
+                if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
             }
             if (s->fbfmt == 3) p32[x] = c;
             else p16[x] = to16(c, s->fbfmt);
         }
     }
-    g_pixels += (uint64_t)(q->x1 - q->x0) * (uint64_t)(q->y1 - q->y0);
+    if (!s->stest) g_pixels += (uint64_t)(q->x1 - q->x0) * (uint64_t)(q->y1 - q->y0);
 }
 
 /* Two triangles that are together one flat rectangle with an unrotated

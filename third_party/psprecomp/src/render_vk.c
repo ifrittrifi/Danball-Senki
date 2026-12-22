@@ -41,7 +41,7 @@ DEVICE_FUNCS(DECLARE)
 #define STAGE_BYTES (12u << 20)
 #define MAX_TARGETS 16
 #define MAX_DEPTHS  4
-#define MAX_PIPES   192
+#define MAX_PIPES   512
 
 typedef struct { VkImage image; VkDeviceMemory mem; VkImageView view; int w, h; } img;
 typedef struct { VkBuffer buf; VkDeviceMemory mem; uint8_t *map; size_t used, cap; } ring;
@@ -63,7 +63,7 @@ typedef struct { img im; uint64_t gen; VkDescriptorSet sets[8]; } gpu_tex;
 
 typedef struct { uint32_t key; VkPipeline pipe; } pipe_entry;
 
-typedef struct { float scr[4], tex[4], box[4]; uint32_t flags, atest, env, fogc, fix; } push;
+typedef struct { float scr[4], tex[4], box[4]; uint32_t flags, atest, env, fogc, fix, sten; } push;
 
 static struct {
     psp_vk_host h;
@@ -97,7 +97,7 @@ static struct {
     /* state of the open render pass */
     int in_pass, cur_t, cur_d;
     VkPipeline bound;
-    VkDescriptorSet bound_set;
+    VkDescriptorSet bound_set, bound_st;
 
     uint64_t tick, frame_no;
 } g;
@@ -336,7 +336,7 @@ static void sync_from_guest(target *t, int force) {
                 uint16_t v; memcpy(&v, row + 2 * x, 2);
                 d[x] = expand(v, t->fmt);
             }
-            if (t->fmt == 0 || t->fmt == 3) for (int x = 0; x < t->stride; x++) d[x] |= 0xFF000000u;
+            if (t->fmt == 0) for (int x = 0; x < t->stride; x++) d[x] |= 0xFF000000u;
         }
         if (t->k == 1) upload(&t->color, tmp, 0, y, t->stride, n);
         else {
@@ -481,22 +481,24 @@ static int begin_pass(int t, int d) {
     VkViewport vp = { 0, 0, (float)w, (float)h, 0, 1 };
     vkCmdSetViewport_(g.cmd[g.frame], 0, 1, &vp);
     g.in_pass = 1; g.cur_t = t; g.cur_d = d;
-    g.bound = VK_NULL_HANDLE; g.bound_set = VK_NULL_HANDLE;
+    g.bound = VK_NULL_HANDLE; g.bound_set = g.bound_st = VK_NULL_HANDLE;
     return 0;
 }
 
 /* ---- pipelines ----------------------------------------------------------- */
 
 /* key: 0 blend, 1-4 src, 5-8 dst, 9-11 op, 12-15 write mask, 16 ztest, 17 zwrite,
- * 18-20 compare, 21 alpha test */
+ * 18-20 compare, 21 alpha test, 22-23 alpha mode, 24 alpha cleared by blending,
+ * 25 stencil test in the shader */
 static VkPipeline pipeline(uint32_t key) {
     for (int i = 0; i < g.npipes; i++)
         if (g.pipes[i].key == key) return g.pipes[i].pipe;
     if (g.npipes == MAX_PIPES) return g.pipes[0].pipe;
 
     const VkBool32 atest = (key >> 21) & 1;
-    VkSpecializationMapEntry me = { 0, 0, sizeof atest };
-    VkSpecializationInfo sp = { 1, &me, sizeof atest, &atest };
+    const VkBool32 spec[2] = { atest, (key >> 25) & 1 };
+    const VkSpecializationMapEntry me[2] = { { 0, 0, sizeof spec[0] }, { 1, sizeof spec[0], sizeof spec[0] } };
+    VkSpecializationInfo sp = { 2, me, sizeof spec, spec };
     VkPipelineShaderStageCreateInfo st[2] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
           .module = g.vert, .pName = "main" },
@@ -535,12 +537,23 @@ static VkPipeline pipeline(uint32_t key) {
         .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
         .alphaBlendOp = VK_BLEND_OP_ADD,
         .colorWriteMask = (key >> 12) & 15 };
+    /* alpha mode (the stencil): 0 as output, 1 invert, 2 add, 3 subtract */
+    const int amode = (key >> 22) & 3;
+    if (amode == 1) at.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+    if (amode >= 2) {
+        at.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        at.alphaBlendOp = amode == 2 ? VK_BLEND_OP_ADD : VK_BLEND_OP_REVERSE_SUBTRACT;
+    }
+    if (amode) at.blendEnable = VK_TRUE;
+    if (amode && !(key & 1)) at.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
     /* dst factor is stored as an index into this list */
     static const VkBlendFactor DST[16] = { VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE,
         VK_BLEND_FACTOR_SRC_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, VK_BLEND_FACTOR_SRC_ALPHA,
         VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_DST_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,
         VK_BLEND_FACTOR_SRC1_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR, VK_BLEND_FACTOR_CONSTANT_COLOR };
     at.dstColorBlendFactor = DST[(key >> 5) & 15];
+    if (amode && !(key & 1)) at.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+    if ((key >> 24) & 1) at.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
     VkPipelineColorBlendStateCreateInfo cb = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .attachmentCount = 1, .pAttachments = &at };
     VkDynamicState dyn[3] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS };
@@ -609,6 +622,18 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 static uint32_t vram_offset(uint32_t addr) { return addr & (PSP_VRAM_SIZE - 1); }
 static int in_vram(uint32_t addr) { return (addr & 0x1F800000u) == PSP_VRAM_BASE; }
 
+/* A copy of the colour buffer as it is now, for a draw that has to read it. */
+static const img *copy_target(const img *im) {
+    if (g.copy.w < im->w || g.copy.h < im->h) {
+        idle();
+        drop_sets(g.copy_sets);
+        destroy_image(&g.copy);
+        if (make_image(&g.copy, im->w, im->h, VK_FORMAT_R8G8B8A8_UNORM, TEX_USAGE)) return NULL;
+    }
+    blit(im, &g.copy, 0, 0, im->w, im->h, 0, 0, im->w, im->h);
+    return &g.copy;
+}
+
 /* Is the texture a buffer the GPU has drawn? Then sample the image itself. */
 static int target_texture(const uint32_t *r, int *dx, int *dy, int w, int h) {
     const uint32_t addr = (r[0xA0] & 0xFFFFF0) | ((r[0xA8] & 0x0F0000) << 8);
@@ -669,7 +694,8 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
 
     uint32_t key = 0, flags = 0;
     float constant[4] = { 0, 0, 0, 0 };
-    VkDescriptorSet set = g.white_set;
+    VkDescriptorSet set = g.white_set, st_set = g.white_set;
+    int copied = 0;
 
     if (!clear && (r[0x1E] & 1)) {
         const int lw = r[0xB8] & 15, lh = (r[0xB8] >> 8) & 15;
@@ -682,14 +708,9 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
             const img *im = &s->color;
             VkDescriptorSet *sets = s->sets;
             if (src == t) {           /* a buffer cannot sample itself */
-                if (g.copy.w < im->w || g.copy.h < im->h) {
-                    idle();
-                    drop_sets(g.copy_sets);
-                    destroy_image(&g.copy);
-                    if (make_image(&g.copy, im->w, im->h, VK_FORMAT_R8G8B8A8_UNORM, TEX_USAGE)) return;
-                }
-                blit(im, &g.copy, 0, 0, im->w, im->h, 0, 0, im->w, im->h);
-                im = &g.copy; sets = g.copy_sets;
+                if (!(im = copy_target(im))) return;
+                sets = g.copy_sets;
+                copied = 1;
             }
             const float iw = (float)(im->w / s->k), ih = (float)(im->h / s->k);
             pc.tex[0] = 1.0f / iw; pc.tex[1] = 1.0f / ih;
@@ -746,8 +767,58 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
         }
         if (r[0x1F] & 1) flags |= 128;
     }
+    /* Outside clear mode alpha is the stencil: the fragment's own alpha is
+     * never written. Failed tests can update it too, but only for NEVER,
+     * which the game uses to mark areas without drawing them. */
+    uint32_t akey = 0, aflags = 0;    /* a first pass that writes only alpha */
+    int alpha_pass = 0;
+    if (!clear) {
+        const int stest = r[0x24] & 1, sfunc = r[0xDC] & 7, ref = (r[0xDC] >> 8) & 255;
+        const int never = stest && sfunc == 0;
+        const int op = !stest ? 0 : never ? r[0xDD] & 7 : (r[0xDD] >> 16) & 7;
+        int value = -1, amode = 0;
+        if (op == 1) value = 0;
+        else if (op == 2) value = fbfmt == 1 ? (ref & 0x80 ? 255 : 0) : fbfmt == 2 ? (ref >> 4) * 17 : ref;
+        else if (op == 3) { amode = 1; value = 255; }
+        else if ((op == 4 || op == 5) && fbfmt == 1) value = op == 4 ? 255 : 0;
+        else if (op == 4 || op == 5) { amode = op == 4 ? 2 : 3; value = fbfmt == 2 ? 17 : 1; }
+        if (never) { wmask = 0; key &= ~(1u << 17); }
+        if (value < 0) wmask &= 7;
+        else {
+            pc.sten = (uint32_t)value << 24;
+            if (!(key & 1) && !amode) {       /* opaque: the shader's alpha */
+                wmask |= 8;
+                flags |= 2048;
+            } else if (value == 0 && !amode) {
+                wmask |= 8;
+                key |= 1u << 24;
+            } else {
+                /* Blending needs the fragment's own alpha, so the stencil
+                 * value is written by a pass of its own. */
+                alpha_pass = 1;
+                wmask &= 7;
+                akey = (uint32_t)amode << 22;
+                aflags = 2048;
+            }
+        }
+        if (stest && sfunc > 1) {             /* needs the buffer's alpha */
+            key |= 1u << 25;
+            pc.sten |= (uint32_t)ref | ((r[0xDC] >> 16) & 255) << 8 | (uint32_t)sfunc << 16;
+            if (fbfmt == 0) flags |= 4096;    /* 5650 reads as 0 */
+            else {
+                const img *im = copied ? &g.copy : copy_target(&tg->color);
+                if (!im) return;
+                st_set = descriptor(g.copy_sets, im, 0);
+                if (!st_set) return;
+            }
+        }
+    }
     if (fbfmt == 0) wmask &= 7;                 /* 5650 has no alpha to change */
     key |= wmask << 12;
+    if (alpha_pass) {                 /* same coverage, depth left alone */
+        akey |= (key & (1u << 16 | 7u << 18 | 1u << 21 | 1u << 25)) | 8u << 12;
+        aflags |= flags & ~(0xFu << 7);        /* no fog, no source factor */
+    }
     pc.flags = flags; pc.env = r[0xCA]; pc.fogc = r[0xCF];
 
     size_t off;
@@ -778,9 +849,10 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
     const VkPipeline p = pipeline(key);
     if (!p) return;
     if (p != g.bound) { vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p); g.bound = p; }
-    if (set != g.bound_set) {
-        vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 1, &set, 0, NULL);
-        g.bound_set = set;
+    if (set != g.bound_set || st_set != g.bound_st) {
+        const VkDescriptorSet both[2] = { set, st_set };
+        vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 2, both, 0, NULL);
+        g.bound_set = set; g.bound_st = st_set;
     }
     const int sx0 = clampi(x0 * k, 0, tg->color.w), sy0 = clampi(y0 * k, 0, tg->color.h);
     const int sx1 = clampi((x1 + 1) * k, sx0, tg->color.w), sy1 = clampi((y1 + 1) * k, sy0, tg->color.h);
@@ -791,6 +863,20 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
                         0, sizeof pc, &pc);
     VkDeviceSize vo = off;
     vkCmdBindVertexBuffers_(cmd, 0, 1, &g.verts[g.frame].buf, &vo);
+    if (alpha_pass) {
+        const VkPipeline ap = pipeline(akey);
+        if (ap) {
+            push apc = pc;
+            apc.flags = aflags;
+            vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ap);
+            vkCmdPushConstants_(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                0, sizeof apc, &apc);
+            vkCmdDraw_(cmd, (uint32_t)n, 1, 0, 0);
+            vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+            vkCmdPushConstants_(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                0, sizeof pc, &pc);
+        }
+    }
     vkCmdDraw_(cmd, (uint32_t)n, 1, 0, 0);
     tg->drawn = 1;
 }
@@ -909,8 +995,9 @@ int psp_vk_init(const psp_vk_host *host, int scale) {
                                            .bindingCount = 1, .pBindings = &lb };
     CHECK(vkCreateDescriptorSetLayout_(g.dev, &dl, NULL, &g.set_layout));
     VkPushConstantRange pr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push) };
-    VkPipelineLayoutCreateInfo pl = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
-                                      .pSetLayouts = &g.set_layout, .pushConstantRangeCount = 1,
+    const VkDescriptorSetLayout both[2] = { g.set_layout, g.set_layout };
+    VkPipelineLayoutCreateInfo pl = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2,
+                                      .pSetLayouts = both, .pushConstantRangeCount = 1,
                                       .pPushConstantRanges = &pr };
     CHECK(vkCreatePipelineLayout_(g.dev, &pl, NULL, &g.layout));
     VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2500 };

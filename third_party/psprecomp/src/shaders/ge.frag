@@ -2,18 +2,20 @@
 /* PSP pixel stage: texture function, alpha test, fog, and the blend factors
  * Vulkan's fixed function lacks. Built twice: with and without discard. */
 layout(constant_id = 0) const bool ALPHA_TEST = false;
+layout(constant_id = 1) const bool STENCIL_TEST = false;
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) noperspective in vec4 v_col;
 layout(location = 2) noperspective in float v_fog;
 
 layout(set = 0, binding = 0) uniform sampler2D u_tex;
+layout(set = 1, binding = 0) uniform sampler2D u_st;    /* copy of the target, for the stencil test */
 
 layout(push_constant) uniform P {
     vec4 scr;
     vec4 tex;
     vec4 box;
-    uint flags, atest, env, fogc, fix;
+    uint flags, atest, env, fogc, fix, sten;
 } p;
 
 layout(location = 0, index = 0) out vec4 o_col;
@@ -42,6 +44,14 @@ void main() {
                     (fn == 5u && a <= r) || (fn == 6u && a > r) || (fn == 7u && a >= r);
         if (!pass) discard;
     }
+    if (STENCIL_TEST) {          /* stencil test against the buffer's alpha */
+        uint mask = (p.sten >> 8) & 255u, fn = (p.sten >> 16) & 7u;
+        uint s = (f & 4096u) != 0u ? 0u : uint(texelFetch(u_st, ivec2(gl_FragCoord.xy), 0).a * 255.0 + 0.5) & mask;
+        uint r = p.sten & 255u & mask;
+        bool pass = fn == 1u || (fn == 2u && r == s) || (fn == 3u && r != s) || (fn == 4u && r < s) ||
+                    (fn == 5u && r <= s) || (fn == 6u && r > s) || (fn == 7u && r >= s);
+        if (!pass) discard;
+    }
     if ((f & 128u) != 0u)
         c.rgb = mix(unpackUnorm4x8(p.fogc).rgb, c.rgb, clamp(v_fog, 0.0, 1.0));
 
@@ -51,5 +61,8 @@ void main() {
     if (pre == 1u)      c.rgb *= two;
     else if (pre == 2u) c.rgb *= 1.0 - two;
     else if (pre == 3u) c.rgb *= unpackUnorm4x8(p.fix).rgb;
+    /* The buffer's alpha is the stencil. Only set for draws that don't blend
+     * with the fragment's alpha (see vk_draw). */
+    if ((f & 2048u) != 0u) c.a = float(p.sten >> 24) / 255.0;
     o_col = c;
 }
