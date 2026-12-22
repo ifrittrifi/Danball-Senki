@@ -387,6 +387,21 @@ static void test_sas_adpcm(void) {
     CHECK((ended & ~1u) != 0, "unused voices report ended, got 0x%08X", ended);
 }
 
+static void test_sas_grain_pcm(void) {
+    const uint32_t PCM = 0x08830000u, OUT = 0x08840000u;
+    psp_sas_reset();
+    call5(psp_nid("__sceSasInit"), 0, 256, 32, 0, 44100);
+    call(psp_nid("__sceSasSetGrain"), 0, 1024, 0, 0);
+    for (int i = 0; i < 64; i++) psp_write16(PCM + i * 2, 1000);
+    psp_cpu.r[PSP_REG_T0] = (uint32_t)-1;     /* fifth argument: no loop */
+    call(psp_nid("__sceSasSetVoicePCM"), 0, 0, PCM, 64);
+    call(psp_nid("__sceSasSetKeyOn"), 0, 0, 0, 0);
+    for (int i = 0; i < 1024 * 2; i++) psp_write16(OUT + i * 2, 0x7777);
+    call(psp_nid("__sceSasCore"), 0, OUT, 0, 0);
+    CHECK(psp_read16(OUT + 20 * 4) != 0, "PCM voice is heard");
+    CHECK(psp_read16(OUT + 1023 * 4) == 0, "the whole grain is rewritten");
+}
+
 static void test_display(void) {
     psp_display_reset();
 
@@ -421,6 +436,7 @@ int main(void) {
     test_ge_display_list();
     test_ge_infinite_list();
     test_sas_adpcm();
+    test_sas_grain_pcm();
     test_display();
 
     psp_mem_free();

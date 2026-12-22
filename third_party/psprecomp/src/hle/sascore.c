@@ -18,7 +18,7 @@
 #include <string.h>
 
 #define SAS_VOICES     32
-#define SAS_MAX_GRAIN  1024
+#define SAS_MAX_GRAIN  2048
 
 /* VAG ADPCM predictor coefficients. Each 16-byte block picks one of five
  * filters; the decoded sample is the shifted nibble plus a weighted sum of the
@@ -32,6 +32,7 @@ typedef struct {
     uint32_t vag_addr;      /* guest address of the sample data */
     uint32_t vag_size;
     int      loop;
+    int      pcm;           /* plain 16-bit mono (__sceSasSetVoicePCM), not VAG */
     uint32_t pos;           /* byte offset of the current 16-byte block */
     int      sample_idx;    /* 0..27 within the block */
     int      hist1, hist2;  /* ADPCM history */
@@ -119,6 +120,16 @@ static int clamp16(int v) {
 /* Decode the 16-byte ADPCM block at the voice's current position into its
  * 28-sample buffer. Returns 0 when the voice has run off the end. */
 static int decode_block(sas_voice *v) {
+    if (v->pcm) {                        /* 28 samples of PCM, zero-padded at the end */
+        if (v->pos >= v->vag_size && !v->loop) return 0;
+        for (int i = 0; i < 28; i++) {
+            if (v->pos >= v->vag_size && v->loop) v->pos = v->loop_pos;
+            v->decoded[i] = v->pos < v->vag_size ? (int16_t)psp_read16(v->vag_addr + v->pos) : 0;
+            v->pos += 2;
+        }
+        v->decoded_valid = 1;
+        return 1;
+    }
     /* PES6PORT: VAG block flags -- 6 marks the loop start, 3 the last block
      * of the loop, 7 the end of the data. A looping voice returns to the
      * marked block (not to the start), keeping its predictor history. */
@@ -285,6 +296,36 @@ static void hle_Init(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
+/* Games change the block length after init. Rendering the old, shorter length
+ * leaves the rest of the game's buffer stale, and it is heard over and over. */
+static void hle_SetGrain(void) {
+    uint32_t n = psp_arg(1);
+    if (n && n <= SAS_MAX_GRAIN) g_grain = n;
+    fprintf(stderr, "sas: grain %u\n", n);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+static void hle_GetGrain(void) { psp_ret(g_grain); }
+static void hle_SetOutputmode(void) {
+    g_output_mode = psp_arg(1);
+    fprintf(stderr, "sas: output mode %u\n", g_output_mode);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+static void hle_GetOutputmode(void) { psp_ret(g_output_mode); }
+
+static void hle_SetVoice(void);
+static void hle_SetVoicePCM(void) {
+    /* (sasCore, voice, pcmAddr, samples, loopStartSample or -1) */
+    sas_voice *v = voice_arg();
+    if (!v) { psp_ret(SCE_KERNEL_ERROR_ERROR); return; }
+    const uint32_t samples = psp_arg(3);
+    const int32_t  loop = (int32_t)psp_arg(4);
+    hle_SetVoice();                      /* same reset of the play position */
+    v->pcm = 1;
+    v->vag_size = samples < 0x10000 ? samples * 2 : 0;
+    v->loop = loop >= 0 && (uint32_t)loop < samples;
+    v->loop_pos = v->loop ? (uint32_t)loop * 2 : 0;
+}
+
 static void hle_SetVoice(void) {
     /* (sasCore, voice, vagAddr, size, loopmode) */
     sas_voice *v = voice_arg();
@@ -292,6 +333,7 @@ static void hle_SetVoice(void) {
     v->vag_addr = psp_arg(2);
     v->vag_size = psp_arg(3);
     v->loop     = (int)psp_arg(4);
+    v->pcm      = 0;
     v->pos = 0;
     v->sample_idx = 0;
     v->hist1 = v->hist2 = 0;
@@ -397,7 +439,7 @@ static void hle_SetKeyOn(void) {
     v->frac = 0;
     v->hist1 = v->hist2 = 0;
     v->prev = 0;
-    v->loop_pos = 0;
+    if (!v->pcm) v->loop_pos = 0;
     v->loop_next = 0;
     v->decoded_valid = 0;
     v->env = 0;
@@ -443,7 +485,7 @@ static void hle_GetEnvelopeHeight(void) {
 }
 
 static void mix_to_guest(uint32_t out_addr, int add) {
-    int32_t l[SAS_MAX_GRAIN], r[SAS_MAX_GRAIN];
+    static int32_t l[SAS_MAX_GRAIN], r[SAS_MAX_GRAIN];
     uint32_t n = g_grain;
     render(l, r, n);
 
@@ -479,6 +521,11 @@ static void hle_accept(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 void psp_sas_register(void) {
     psp_hle_register(0x42778A9F, "sceSasCore", "__sceSasInit",              hle_Init);
+    psp_hle_register(0xD1E0A01E, "sceSasCore", "__sceSasSetGrain",          hle_SetGrain);
+    psp_hle_register(0xBD11B7C2, "sceSasCore", "__sceSasGetGrain",          hle_GetGrain);
+    psp_hle_register(0xE855BF76, "sceSasCore", "__sceSasSetOutputmode",     hle_SetOutputmode);
+    psp_hle_register(0xE175EF66, "sceSasCore", "__sceSasGetOutputmode",     hle_GetOutputmode);
+    psp_hle_register(0xE1CD9561, "sceSasCore", "__sceSasSetVoicePCM",       hle_SetVoicePCM);
     psp_hle_register(0x99944089, "sceSasCore", "__sceSasSetVoice",          hle_SetVoice);
     psp_hle_register(0xAD84D37F, "sceSasCore", "__sceSasSetPitch",          hle_SetPitch);
     psp_hle_register(0x440CA7D8, "sceSasCore", "__sceSasSetVolume",         hle_SetVolume);
