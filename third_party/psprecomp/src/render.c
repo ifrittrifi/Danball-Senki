@@ -204,11 +204,24 @@ static const texture *get_texture(const psp_draw_state *st) {
     if (t && t->serial == st->serial) { t->used = ++g_tick; return t; }
 
     uint32_t len;
+    int rows = h;                                   /* rows that exist in memory */
     if (fmt >= 8) len = bufw / 4 * (uint32_t)((h + 3) / 4) * (fmt == 8 ? 8u : 16u);
     else {
         uint32_t rowb = bufw * (uint32_t)BPP[fmt] / 8;
         if (swz && rowb < 16) rowb = 16;
         len = rowb * (uint32_t)(swz ? (h + 7) & ~7 : h);
+        /* A screen-sized effect samples the frame buffer as a 512x512 texture,
+         * which runs past the end of VRAM: keep the rows that are there. */
+        const uint32_t a = addr & 0x1FFFFFFFu;
+        if (a >= PSP_VRAM_BASE && a < PSP_VRAM_BASE + 0x800000u) {
+            const uint32_t left = PSP_VRAM_SIZE - (a & (PSP_VRAM_SIZE - 1));
+            if (len > left) {
+                rows = (int)(left / rowb);
+                if (swz) rows &= ~7;
+                if (rows > h) rows = h;
+                len = rowb * (uint32_t)rows;
+            }
+        }
     }
     const uint8_t *src = range(addr, len);
     if (!src || !len) return NULL;
@@ -229,7 +242,10 @@ static const texture *get_texture(const psp_draw_state *st) {
     t->hash = hv; t->serial = st->serial; t->used = ++g_tick;
     static uint64_t generation;
     t->gen = ++generation;
+    t->h = rows;
     decode(st, t, src);
+    t->h = h;
+    memset(t->px + (size_t)rows * (size_t)w, 0, (size_t)(h - rows) * (size_t)w * 4);
     return t;
 }
 
