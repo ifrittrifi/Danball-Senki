@@ -62,12 +62,16 @@ typedef struct {
     int      used;
     int      done;
     int cbid, after_signal;
+    uint32_t signal_word;   /* argument of the pending SIGNAL */
+    uint32_t stack[GE_STACK];
+    int sp;                 /* kept here: a CALL may span a stall */
 } ge_queue;
 
 static ge_queue g_queue[MAX_QUEUES];
 static uint32_t g_next_id;
 
 static ge_state g_st;
+static uint32_t g_hist[256];      /* commands seen, for the console report */
 
 /* Tracked state, and the counters that make the report worth reading. */
 static struct {
@@ -84,6 +88,7 @@ static struct { uint32_t signal, signal_arg, finish, finish_arg; int used; } g_g
 void psp_ge_reset(void) {
     memset(g_gecb, 0, sizeof g_gecb);
     memset(g_queue, 0, sizeof g_queue);
+    memset(g_hist, 0, sizeof g_hist);
     memset(&g_ge, 0, sizeof g_ge);
     psp_render_reset_pixels();
     memset(&g_st, 0, sizeof g_st);
@@ -159,13 +164,25 @@ static void raise_callback(const ge_queue *q, int finish, uint32_t value) {
     else        psp_post_interrupt(g_gecb[q->cbid].signal, value, g_gecb[q->cbid].signal_arg, q->list);
 }
 
+
+/* One summary line now and then, for reading off a console log. */
+static void ge_report(void) {
+    static int printed;
+    if ((g_ge.lists & 511) != 0 || printed >= 40) return;
+    printed++;
+    fprintf(stderr, "ge: lists %llu call %u jump %u signal %u tex-on %u texaddr %u "
+            "clut %u bezier %u spline %u unsupported %llu\n",
+            (unsigned long long)g_ge.lists, g_hist[GE_CALL], g_hist[GE_JUMP], g_hist[GE_SIGNAL],
+            g_hist[0x1E], g_hist[0xA0], g_hist[0xC4], g_hist[GE_BEZIER], g_hist[GE_SPLINE],
+            (unsigned long long)g_st.unsupported);
+}
+
 static void run_list(ge_queue *q) {
-    uint32_t stack[GE_STACK];
-    int sp = 0;
     uint64_t budget = 1u << 22;
 
     g_ge.lists++;
     g_st.serial++;
+    ge_report();
 
     while (budget--) {
         /* 0x08.. (cached) dan 0x48.. (uncached) memori yang sama. */
@@ -177,6 +194,7 @@ static void run_list(ge_queue *q) {
         q->list += 4;
         g_ge.commands++;
         g_st.reg[cmd] = arg;
+        if (cmd != GE_END && (cmd != 0x1E || (arg & 1))) g_hist[cmd]++;
 
         switch (cmd) {
         case GE_NOP:
@@ -200,11 +218,11 @@ static void run_list(ge_queue *q) {
             q->list = ge_addr(q, arg & 0xFFFFFC);
             break;
         case GE_CALL:
-            if (sp < GE_STACK) stack[sp++] = q->list;
+            if (q->sp < GE_STACK) q->stack[q->sp++] = q->list;
             q->list = ge_addr(q, arg & 0xFFFFFC);
             break;
         case GE_RET:
-            if (sp > 0) q->list = stack[--sp];
+            if (q->sp > 0) q->list = q->stack[--q->sp];
             break;
         case GE_BJUMP:
             /* Conditional on the bounding-box test; drawing the enclosed
@@ -212,7 +230,18 @@ static void run_list(ge_queue *q) {
             break;
 
         case GE_END:
-            if (q->after_signal) { q->after_signal = 0; break; }
+            if (q->after_signal) {
+                /* SIGNAL behaviours 0x10-0x12 are a jump, call and return
+                 * (sceGuCallList uses them in call mode 1); the END carries
+                 * the low half of the target. */
+                const uint32_t how = (q->signal_word >> 16) & 0xFF;
+                const uint32_t to = ((q->signal_word & 0xFFFF) << 16 | (arg & 0xFFFF)) & 0x0FFFFFFC;
+                q->after_signal = 0;
+                if (how == 0x11 && q->sp < GE_STACK) q->stack[q->sp++] = q->list;
+                if (how == 0x10 || how == 0x11) q->list = to;
+                else if (how == 0x12 && q->sp > 0) q->list = q->stack[--q->sp];
+                break;
+            }
             /* fall through */
         case GE_FINISH:
             if (cmd == GE_FINISH) { g_ge.finishes++; raise_callback(q, 1, arg & 0xFFFF); }
@@ -220,7 +249,11 @@ static void run_list(ge_queue *q) {
             return;
 
         case GE_SIGNAL:
-            raise_callback(q, 0, arg & 0xFFFF);
+            {
+                const uint32_t how = (arg >> 16) & 0xFF;
+                if (how < 0x10 || how > 0x12) raise_callback(q, 0, arg & 0xFFFF);
+            }
+            q->signal_word = arg;
             /* END berikutnya milik sinyal ini, walau baru tiba setelah stall maju. */
             q->after_signal = 1;
             break;

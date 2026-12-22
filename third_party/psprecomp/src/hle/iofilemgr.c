@@ -268,6 +268,12 @@ static int64_t win_seek(io_file *h, int64_t off, uint32_t whence) {
     return pos / h->unit;
 }
 
+/* The first opens, so a console log shows which game files were reached. */
+static void log_open(const char *guest, const char *from, int64_t size) {
+    static int n;
+    if (n < 150) { n++; fprintf(stderr, "io: open %s [%s %lld]\n", guest, from, (long long)size); }
+}
+
 static int32_t do_open(const char *guest, uint32_t flags) {
     char host[1024];
     if (is_device_root(guest)) {
@@ -301,17 +307,19 @@ static int32_t do_open(const char *guest, uint32_t flags) {
                     unsigned long long bytes = strtoull(end + 5, NULL, 16);
                     off = g_disc_base + (int64_t)sector * 2048;
                     fseek(iso, (long)off, SEEK_SET);
+                    log_open(guest, "sektor", (int64_t)bytes);
                     return alloc_disc_fd(iso, off, (int64_t)bytes);
                 }
             }
             if (iso_lookup(iso, rel, &off, &size) == 0) {
                 fseek(iso, (long)off, SEEK_SET);
+                log_open(guest, "iso", size);
                 return alloc_disc_fd(iso, off, size);
             }
             fclose(iso);
         }
         FILE *hf = fopen(host, "rb");
-        if (hf) return alloc_fd(hf, 0, -1);
+        if (hf) { log_open(guest, "folder", -1); return alloc_fd(hf, 0, -1); }
     }
 
     const char *mode = "rb";
