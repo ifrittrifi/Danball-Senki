@@ -23,6 +23,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  vulkan:
+    name: Danball-Senki-vk.nro (uji MesaBO2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ifrittrifi/MesaBO2-Switch
+          ref: ec3db004e54066cacac044e3f051ec8e1e208472
+          path: mesabo2
+      - name: Siapkan SDK (dicek SHA-256)
+        run: |
+          set -eu
+          out=$(sh mesabo2/tools/fetch-sdk.sh "$RUNNER_TEMP/sdk")
+          echo "$out"
+          echo "$out" | tail -n1 >> "$GITHUB_ENV"
+      - name: Bangun (devkitA64)
+        run: |
+          docker run --rm -v "$MESA_SDK:/mesa-sdk:ro" -v "$GITHUB_WORKSPACE:/src" -v "$RUNNER_TEMP/out:/out" \
+            devkitpro/devkita64:latest sh -euc '
+              dkp-pacman -S --needed --noconfirm switch-cmake switch-zlib switch-libexpat >/dev/null
+              export DEVKITPRO=/opt/devkitpro
+              cmake -S /src/switch/vk -B /out/vk -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DMESABO2_ROOT=/src/mesabo2 -DMESA_SDK=/mesa-sdk
+              cmake --build /out/vk -j"$(nproc)"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Danball-Senki-vk-nro
+          path: ${{ runner.temp }}/out/vk/Danball-Senki-vk.nro
+          if-no-files-found: error
+          retention-days: 7
+
   tes:
     name: Recompiler + tes (Linux)
     runs-on: ubuntu-latest

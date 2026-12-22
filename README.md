@@ -26,6 +26,11 @@ game yang bisa dimainkan. Di SD card:
 
 Buka hbmenu lewat sebuah game sambil menahan R. Catatan ada di `sdmc:/switch/Danball-Senki/Danball-Senki.log`.
 
+## Renderer
+
+Vulkan (NVK) lewat [MesaBO2-Switch](https://github.com/ifrittrifi/MesaBO2-Switch). Saat ini baru
+`Danball-Senki-vk.nro`: uji layar (warna berganti + FPS, log di `vulkan.log`), belum menggambar game.
+
 ## Build sendiri
 
 Perlu Linux, gcc, cmake, dan python3:
