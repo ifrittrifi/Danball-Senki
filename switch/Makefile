@@ -29,6 +29,6 @@ $(OUT)/%.o: %.c
 $(OUT)/Danball-Senki.elf: $(OBJS)
 	$(CC) $(ARCH) -specs=$(DEVKITPRO)/libnx/switch.specs -Wl,--gc-sections $(OBJS) -L$(DEVKITPRO)/libnx/lib -lnx -lm -o $@
 
-$(OUT)/Danball-Senki.nro: $(OUT)/Danball-Senki.elf
+$(OUT)/Danball-Senki.nro: $(OUT)/Danball-Senki.elf switch/icon.jpg
 	$(DEVKITPRO)/tools/bin/nacptool --create "Danball Senki W" "homebrew" "0.1" $(OUT)/dsw.nacp
-	$(DEVKITPRO)/tools/bin/elf2nro $< $@ --nacp=$(OUT)/dsw.nacp
+	$(DEVKITPRO)/tools/bin/elf2nro $< $@ --nacp=$(OUT)/dsw.nacp --icon=switch/icon.jpg
