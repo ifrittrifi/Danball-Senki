@@ -22,6 +22,7 @@ game yang bisa dimainkan. Di SD card:
 
     sdmc:/switch/Danball-Senki/Danball-Senki.nro
     sdmc:/switch/Danball-Senki/EBOOT.elf     (EBOOT milikmu yang sudah didekripsi)
+    sdmc:/switch/Danball-Senki/Danball-Senki.iso   (ISO milikmu)
 
 Buka hbmenu lewat sebuah game sambil menahan R. Catatan ada di `sdmc:/switch/Danball-Senki/Danball-Senki.log`.
 

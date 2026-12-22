@@ -68,6 +68,7 @@ int main(void) {
     } else if (load_elf(DIR "EBOOT.elf", &end) != 0) {
         wait_exit("Tidak bisa membaca " DIR "EBOOT.elf");
     } else {
+        setenv("PES6_DISC_ISO", DIR "Danball-Senki.iso", 1);   /* dibaca psp_io_init */
         psp_hle_init();
         psp_io_set_root(DIR "disc_root");
         psp_sysmem_set_range((end + 0xFF) & ~0xFFu, 0);
