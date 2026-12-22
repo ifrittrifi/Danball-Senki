@@ -1,0 +1,14 @@
+import hashlib,re,struct
+names="""sceKernelCreateFpl sceKernelAllocateFpl sceKernelAllocateFplCB sceKernelTryAllocateFpl sceKernelFreeFpl sceKernelDeleteFpl
+sceKernelCreateVpl sceKernelAllocateVpl sceKernelTryAllocateVpl sceKernelFreeVpl
+sceKernelCreateMutex sceKernelLockMutex sceKernelLockMutexCB sceKernelTryLockMutex sceKernelUnlockMutex sceKernelDeleteMutex
+sceKernelCreateLwMutex sceKernelDeleteLwMutex sceKernelLockLwMutex sceKernelLockLwMutexCB sceKernelTryLockLwMutex sceKernelUnlockLwMutex
+sceKernelCreateEventFlag sceKernelSetEventFlag sceKernelClearEventFlag sceKernelWaitEventFlag sceKernelWaitEventFlagCB sceKernelPollEventFlag sceKernelDeleteEventFlag
+sceKernelGetThreadId sceKernelChangeThreadPriority sceKernelGetThreadCurrentPriority sceKernelReferThreadStatus sceKernelCheckThreadStack
+sceKernelSleepThread sceKernelSleepThreadCB sceKernelWakeupThread sceKernelWaitThreadEnd sceKernelTerminateDeleteThread sceKernelDelayThread sceKernelGetSystemTimeWide sceKernelGetSystemTimeLow
+sceKernelCreateVTimer sceKernelStartVTimer sceKernelRotateThreadReadyQueue sceKernelSuspendDispatchThread sceKernelResumeDispatchThread
+sceKernelCpuSuspendIntr sceKernelCpuResumeIntr sceKernelCpuResumeIntrWithSync sceKernelMemset sceKernelMemcpy
+sceKernelAllocPartitionMemory sceKernelDevkitVersion sceKernelSetCompiledSdkVersion sceKernelSetCompilerVersion sceKernelSetCompiledSdkVersion660 sceKernelTotalFreeMemSize sceKernelMaxFreeMemSize""".split()
+m={struct.unpack('<I',hashlib.sha1(n.encode()).digest()[:4])[0]:n for n in names}
+for x in ['358CA1BB','C07BB470','623AE665','19CFF145','A089ECA4','B7D098C6','B011B11F','6B30100F','82BC5777','DFA8BAF8','15B6446B','BEA46419','13A5ABEF','ED1410E0']:
+    print(x,m.get(int(x,16),'?'))

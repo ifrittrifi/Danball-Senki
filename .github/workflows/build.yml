@@ -1,0 +1,37 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Recompiler + tes (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S third_party/psprecomp -B out/psprecomp -DCMAKE_C_STANDARD_LIBRARIES=-lm
+      - run: cmake --build out/psprecomp -j"$(nproc)"
+      - run: ctest --test-dir out/psprecomp --output-on-failure
+      - run: gcc -Wall -Ithird_party/psprecomp/include -c host/host.c -o out/host.o
+      - uses: actions/upload-artifact@v4
+        with:
+          name: allegrexrecomp-linux
+          path: out/psprecomp/tools/allegrexrecomp/allegrexrecomp
+
+  switch:
+    name: Runtime untuk Switch (devkitA64)
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S third_party/psprecomp -B out/switch -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/Switch.cmake
+      - run: cmake --build out/switch --target psprecomp -j"$(nproc)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libpsprecomp-switch
+          path: out/switch/libpsprecomp.a

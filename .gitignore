@@ -1,0 +1,14 @@
+# File game dan semua turunannya tidak boleh masuk repo
+out/
+disc_root/
+*.iso
+*.cso
+*.BIN
+*.bin
+*.SFO
+*.elf
+*.nro
+*.nso
+*_funcs*.c
+*_funcs*.h
+*_imports.c
