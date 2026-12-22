@@ -982,7 +982,7 @@ static void hle_ReferEventFlagStatus(void) {
  * as hle_WaitSema does. */
 
 #define MAX_MUTEX 256
-#define MAX_FPL   64
+#define MAX_FPL   384
 #define FPL_MAX_BLOCKS 1024
 #define MUTEX_RECURSIVE 0x200u
 
