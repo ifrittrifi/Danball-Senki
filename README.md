@@ -15,10 +15,15 @@ tidak disertakan.
   dan `sceKernelMemset` belum diimplementasikan.
 - Belum dikerjakan: data disc, grafis, audio, backend Switch.
 
-## Workflow
+## Workflow (manual)
 
-Tidak ada build otomatis. Jalankan manual dari tab **Actions > build > Run workflow**. Isinya hanya
-tes recompiler (Linux) dan cek kompilasi runtime (devkitA64); game belum dibangun di sana.
+**Actions > build > Run workflow**, lalu unduh artifact `dsw-test-nro`. Ini program uji boot, bukan
+game yang bisa dimainkan. Di SD card:
+
+    sdmc:/switch/dsw/dsw-test.nro
+    sdmc:/switch/dsw/EBOOT.elf     (EBOOT milikmu yang sudah didekripsi)
+
+Buka hbmenu lewat sebuah game sambil menahan R. Catatan ada di `sdmc:/switch/dsw/dsw.log`.
 
 ## Build sendiri
 

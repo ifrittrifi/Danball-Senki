@@ -1,0 +1,90 @@
+/* Program uji Switch: menjalankan kode hasil terjemahan dan mencatat ke dsw.log. */
+#include <psprecomp/cpu.h>
+#include <psprecomp/mem.h>
+#include <psprecomp/hle.h>
+#include <psprecomp/dispatch.h>
+#include <switch.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DIR "sdmc:/switch/dsw/"
+
+void psp_recomp_register(void);
+void psp_threadman_run(void);
+
+static void wait_exit(const char *msg) {
+    PadState pad;
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padInitializeDefault(&pad);
+    printf("%s\nTekan + untuk keluar.\n", msg);
+    while (appletMainLoop()) {
+        padUpdate(&pad);
+        if (padGetButtonsDown(&pad) & HidNpadButton_Plus) break;
+        consoleUpdate(NULL);
+    }
+}
+
+void psp_unimplemented(uint32_t addr, const char *what) {
+    fprintf(stderr, "UNIMPLEMENTED at 0x%08X: %s\n", addr, what);
+    wait_exit("Instruksi belum didukung. Lihat dsw.log.");
+    consoleExit(NULL);
+    exit(3);
+}
+
+static int load_elf(const char *path, uint32_t *end) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    unsigned char *b = malloc(8u << 20);
+    size_t n = b ? fread(b, 1, 8u << 20, f) : 0;
+    fclose(f);
+    if (n < 52 || memcmp(b, "\x7f" "ELF", 4)) { free(b); return -1; }
+    uint32_t phoff;
+    memcpy(&phoff, b + 28, 4);
+    for (int i = 0; i < b[44]; i++) {
+        uint32_t p[8];
+        if ((size_t)phoff + 32u * (i + 1) > n) break;
+        memcpy(p, b + phoff + 32 * i, 32);
+        if (p[0] != 1) continue;
+        if ((size_t)p[1] + p[4] > n || psp_mem_write_block(p[2], b + p[1], p[4])) {
+            free(b);
+            return -1;
+        }
+        if (p[2] + p[5] > *end) *end = p[2] + p[5];
+    }
+    free(b);
+    return 0;
+}
+
+int main(void) {
+    consoleInit(NULL);
+    if (freopen(DIR "dsw.log", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    printf("Danball Senki W - uji boot\n");
+    consoleUpdate(NULL);
+
+    uint32_t end = 0;
+    if (psp_mem_init() != 0) {
+        wait_exit("Memori kurang. Buka lewat game sambil menahan R.");
+    } else if (load_elf(DIR "EBOOT.elf", &end) != 0) {
+        wait_exit("Tidak bisa membaca " DIR "EBOOT.elf");
+    } else {
+        psp_hle_init();
+        psp_io_set_root(DIR "disc_root");
+        psp_sysmem_set_range((end + 0xFF) & ~0xFFu, 0);
+        psp_cpu_reset();
+        psp_recomp_register();
+        psp_cpu.r[26] = 0x087F0000;
+        psp_cpu.r[27] = 0x087F1000;
+        psp_cpu.r[28] = 0x08DDDA30;   /* gp, dari module info */
+        psp_cpu.r[29] = 0x09FFF000;
+        psp_cpu.r[31] = 0;
+        printf("Menjalankan... log: " DIR "dsw.log\n");
+        consoleUpdate(NULL);
+        psp_dispatch(0x08806480);
+        psp_threadman_run();
+        psp_hle_dump_recent(stderr);
+        wait_exit("Selesai. Lihat dsw.log.");
+    }
+    consoleExit(NULL);
+    return 0;
+}
