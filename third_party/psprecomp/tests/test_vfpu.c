@@ -242,6 +242,20 @@ static void get_matrix(uint32_t v, int n, float m[4][4]) {
     }
 }
 
+/* A 2x2 matrix register can start at column 2: the VFPU memcpy of a game moves
+ * halves between quads this way. M000..: index = matrix*4 + column*32 + row. */
+static void test_vmmov_submatrix(void) {
+    psp_vfpu_reset();
+    for (int i = 0; i < 128; i++) psp_cpu.v[i] = (float)i;
+    psp_vmmov(34, 36, 2);                       /* vmmov.p E002, E100 */
+    CHECK_F(psp_cpu.v[2],  4.0f,  "vmmov.p writes the columns it names");
+    CHECK_F(psp_cpu.v[34], 36.0f, "vmmov.p writes the columns it names");
+    CHECK_F(psp_cpu.v[3],  5.0f,  "vmmov.p writes the columns it names");
+    CHECK_F(psp_cpu.v[35], 37.0f, "vmmov.p writes the columns it names");
+    CHECK_F(psp_cpu.v[0],  0.0f,  "vmmov.p leaves the other half alone");
+    CHECK_F(psp_cpu.v[1],  1.0f,  "vmmov.p leaves the other half alone");
+}
+
 static void test_matrix_ops(void) {
     psp_vfpu_reset();
     float m[4][4], out[4][4];
@@ -366,6 +380,7 @@ int main(void) {
     test_arithmetic();
     test_prefix_traps();
     test_compare();
+    test_vmmov_submatrix();
     test_matrix_ops();
     test_matrix_transform();
 

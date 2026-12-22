@@ -15,7 +15,25 @@ int  psp_display_capture(const char *path);
 /* DSW_DUMP=n: setelah n vblank, cetak status semua thread lalu berhenti. */
 static long g_dump_after, g_vblanks;
 static void on_vblank(void) {
-    if (++g_vblanks == g_dump_after) {
+    ++g_vblanks;
+    /* DSW_KEYS="vblank:mask,...": hold `mask` (hex) for 6 vblanks from `vblank`. */
+    const char *k = getenv("DSW_KEYS");
+    if (k) {
+        uint32_t mask = 0;
+        while (*k) {
+            char *e; long at = strtol(k, &e, 10); uint32_t m = (uint32_t)strtoul(e + 1, &e, 16);
+            if (g_vblanks >= at && g_vblanks < at + 6) mask |= m;
+            k = *e ? e + 1 : e;
+        }
+        psp_ctrl_set(mask, 128, 128);
+    }
+    /* DSW_EVERY=n: a screenshot shot_<vblank>.ppm every n vblanks. */
+    const char *ev = getenv("DSW_EVERY");
+    if (ev && g_vblanks % atol(ev) == 0) {
+        char name[64]; snprintf(name, sizeof name, "shot_%05ld.ppm", g_vblanks);
+        psp_display_capture(name);
+    }
+    if (g_vblanks == g_dump_after) {
         psp_threadman_dump(stderr);
         psp_ge_dump_stats(stderr);
         if (getenv("DSW_SHOT")) psp_display_capture(getenv("DSW_SHOT"));

@@ -479,8 +479,7 @@ static void emit_vbinop(FILE *f, const a_insn *in, const char *ind, const char *
 
 /* A matrix register's columns, each `size` lanes (src/vfpu.c, matrix_cols). */
 static void emit_mcols(uint32_t v, int size, int cols[4][4]) {
-    const uint32_t mtx = (v >> 2) & 7, transpose = (v >> 5) & 1;
-    for (int c = 0; c < size; c++) emit_vregs((mtx << 2) | (uint32_t)c | (transpose << 5), size, cols[c]);
+    for (int c = 0; c < size; c++) emit_vregs((v & ~3u) | ((v + (uint32_t)c) & 3u), size, cols[c]);
 }
 
 /* vmmul, vtfm and vhtfm inline, with the runtime's arithmetic in the runtime's order (vfpu.c):

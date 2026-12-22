@@ -478,19 +478,14 @@ void psp_vunary(int op, uint32_t vd, uint32_t vs, int size) {
 
 /* ---- matrix ops without a multiply --------------------------------------- */
 
-/* A matrix register names `size` consecutive columns, each a vector of `size`
- * lanes. Writing one column at a time through the same addressing the vector
- * ops use keeps the two consistent -- which matters because a game builds a
- * matrix with these and then transforms with vtfm. */
+/* A matrix register names `size` consecutive columns starting at the one in
+ * its low two bits, each a vector of `size` lanes starting at the row its size
+ * field selects. So only the column field changes from one column to the next;
+ * matrix, orientation and row offset stay as encoded. Writing one column at a
+ * time through the same addressing the vector ops use keeps the two consistent. */
 static void matrix_cols(uint32_t vd, int size, int cols[4][4]) {
-    /* Build a fresh vector register per column: matrix, column index, row 0.
-     * An earlier version modified bits 6:5 of the incoming register, which
-     * varies the *row* field and so walked rows while claiming to walk
-     * columns -- every matrix op addressed the wrong elements. */
-    const uint32_t mtx       = (vd >> 2) & 7;
-    const uint32_t transpose = (vd >> 5) & 1;
     for (int c = 0; c < size; c++) {
-        uint32_t vreg = (mtx << 2) | (uint32_t)c | (transpose << 5);
+        const uint32_t vreg = (vd & ~3u) | ((vd + (uint32_t)c) & 3u);
         psp_vfpu_regs(vreg, size, cols[c]);
     }
 }
