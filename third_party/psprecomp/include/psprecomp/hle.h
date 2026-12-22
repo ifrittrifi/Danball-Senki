@@ -201,6 +201,11 @@ void psp_callback_notify(uint32_t uid, uint32_t arg);
 int  psp_callbacks_run(void);
 void psp_thread_sleep_usec(uint64_t usec);
 
+/* Audio out: the host receives every buffer the game outputs, as interleaved
+ * stereo at 44.1 kHz. Volumes are 0..0x8000 = unity. Channel 8 is Output2. */
+typedef void (*psp_audio_sink_fn)(int channel, const int16_t *stereo, int frames, int voll, int volr);
+void psp_set_audio_sink(psp_audio_sink_fn fn);
+
 /* Voluntarily yield the current guest thread (stays READY). For HLE calls that
  * block on hardware on a real PSP (vblank wait, ...), so peers get to run.
  * No-op outside a thread context. */

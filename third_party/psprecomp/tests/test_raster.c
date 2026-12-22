@@ -230,6 +230,40 @@ static void test_3d_depth_texture(void) {
     CHECK(pixel(10, 10) == 0, "outside stays clear: 0x%08X", pixel(10, 10));
 }
 
+/* 2D textured sprite the way menus draw it: through mode, 16-bit texcoords,
+ * 16-bit colour texture, then CLUT4 swizzled. */
+static void test_through_textured(void) {
+    const uint32_t tex = 0x08820000u, clut = 0x08830000u;
+    for (int mode = 0; mode < 2; mode++) {
+        psp_ge_reset();
+        clear_fb();
+        begin_list();
+        cmd(0x1E, 1); cmd(0xA0, tex & 0xFFFFFF); cmd(0xA8, ((tex >> 8) & 0x0F0000) | 32);
+        cmd(0xB8, 0x0305); cmd(0xC9, 0x100);                  /* 32x8, modulate RGBA */
+        if (!mode) {
+            cmd(0xC3, 2);                                     /* 4444 */
+            for (int i = 0; i < 32 * 8; i++) psp_write16(tex + (uint32_t)i * 2, 0xF00F);   /* red */
+        } else {
+            cmd(0xC2, 1); cmd(0xC3, 4);                       /* CLUT4, swizzled */
+            for (int i = 0; i < 32 * 8 / 2; i++) psp_write8(tex + (uint32_t)i, 0x11);
+            psp_write32(clut, 0); psp_write32(clut + 4, 0xFF0000FFu);
+            cmd(0xB0, clut & 0xFFFFFF); cmd(0xB1, (clut >> 8) & 0x0F0000);
+            cmd(0xC5, 3 | (0xFF << 8)); cmd(0xC4, 2);
+        }
+        cmd(0x12, 2u | (7u << 2) | (2u << 7) | (1u << 23));
+        for (int i = 0; i < 2; i++) {
+            uint32_t a = VERTS + (uint32_t)i * 16;
+            psp_write16(a, (uint16_t)(i * 32)); psp_write16(a + 2, (uint16_t)(i * 8));
+            psp_write32(a + 4, 0xFFFFFFFFu);
+            psp_write16(a + 8, (uint16_t)(10 + i * 32)); psp_write16(a + 10, (uint16_t)(10 + i * 8));
+            psp_write16(a + 12, 0);
+        }
+        cmd(0x04, (6u << 16) | 2);
+        end_list();
+        CHECK(pixel(20, 14) == 0xFF0000FFu, "through textured sprite mode %d: 0x%08X", mode, pixel(20, 14));
+    }
+}
+
 static void test_triangle_strip(void) {
     psp_ge_reset();
     clear_fb();
@@ -293,6 +327,7 @@ int main(void) {
     test_clipping();
     test_no_matrix_draws_nothing();
     test_3d_depth_texture();
+    test_through_textured();
     test_triangle_strip();
     test_backend_selection();
 

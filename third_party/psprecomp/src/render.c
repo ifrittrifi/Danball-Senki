@@ -6,6 +6,7 @@
 #include "psprecomp/mem.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -541,12 +542,47 @@ static void sprite(const raster *s, const psp_vertex *a, const psp_vertex *b) {
     }
 }
 
+/* Diagnostik: satu baris per jenis gambar yang baru (maks. 200), supaya
+ * tampilan yang salah di konsol bisa dilacak dari log. */
+static void describe(const psp_draw_state *st, const raster *s, int prim, const psp_vertex *v, int count) {
+    static uint64_t seen[200];
+    static int n;
+    const uint32_t *r = st->reg;
+    if (n >= 200 || count < 2 || (r[0xD3] & 1)) return;
+    uint32_t key[] = { (uint32_t)prim, r[0x12], r[0x1E] & 1, r[0xC3], r[0xC2], r[0xB8], r[0xC9],
+                       r[0x21] & 1, r[0xDF], r[0x22] & 1, r[0xDB], v[0].rgba };
+    uint64_t h = hash_bytes((const uint8_t *)key, sizeof key, 1);
+    for (int i = 0; i < n; i++) if (seen[i] == h) return;
+    seen[n++] = h;
+    uint32_t taddr = (r[0xA0] & 0xFFFFF0) | ((r[0xA8] & 0x0F0000) << 8);
+    fprintf(stderr, "draw p%d vt%06X c%08X xy(%.0f,%.0f)-(%.0f,%.0f) uv(%.0f,%.0f)-(%.0f,%.0f) "
+            "tme%u %08X bw%u %06X f%u swz%06X tfunc%06X blend%u,%03X fix%06X,%06X atest%u,%06X",
+            prim, r[0x12], v[0].rgba, v[0].x, v[0].y, v[1].x, v[1].y, v[0].u, v[0].v, v[1].u, v[1].v,
+            r[0x1E] & 1, taddr, r[0xA8] & 0x7FF, r[0xB8], r[0xC3], r[0xC2], r[0xC9],
+            r[0x21] & 1, r[0xDF], r[0xE0], r[0xE1], r[0x22] & 1, r[0xDB]);
+    if (r[0x1E] & 1) {
+        const uint8_t *src = range(taddr, 16);
+        fprintf(stderr, " raw");
+        for (int i = 0; src && i < 16; i++) fprintf(stderr, " %02X", src[i]);
+        if (s->tex) {
+            const texture *t = s->tex;
+            fprintf(stderr, " texel %08X %08X %08X", t->px[0], t->px[(t->h / 2) * t->w + t->w / 2],
+                    t->px[t->w * t->h - 1]);
+        } else fprintf(stderr, " (tekstur tidak terbaca)");
+        uint32_t c[4];
+        memcpy(c, st->clut, 16);
+        fprintf(stderr, " cmode%06X clut %08X %08X %08X %08X", r[0xC5], c[0], c[1], c[2], c[3]);
+    }
+    fprintf(stderr, "\n");
+}
+
 static int sw_init(int w, int h) { (void)w; (void)h; return 0; }
 static void sw_shutdown(void) { }
 
 static void sw_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int count) {
     raster s;
     if (!setup(st, &s)) return;
+    describe(st, &s, prim, v, count);
     if (prim == PSP_PRIM_SPRITES)
         for (int i = 0; i + 1 < count; i += 2) sprite(&s, &v[i], &v[i + 1]);
     else

@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "vk_present.h"
+#include "audio.h"
 #include <psprecomp/overlay.h>
 
 #define DIR "sdmc:/switch/Danball-Senki/"
@@ -134,6 +135,8 @@ int main(void) {
         }
         g_vk = 1;
         atexit(vkp_shutdown);
+        audio_start();
+        atexit(audio_stop);
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         padInitializeDefault(&g_pad);
         psp_set_vblank_hook(on_vblank);

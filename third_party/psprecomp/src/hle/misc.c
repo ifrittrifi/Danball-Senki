@@ -164,6 +164,22 @@ static uint64_t g_audio_blocks;
 
 uint64_t psp_audio_blocks(void) { return g_audio_blocks; }
 
+static psp_audio_sink_fn g_audio_sink;
+void psp_set_audio_sink(psp_audio_sink_fn fn) { g_audio_sink = fn; }
+
+/* Hand `frames` samples at guest address `buf` to the host. */
+static void audio_submit(int ch, uint32_t buf, uint32_t frames, int mono, int voll, int volr) {
+    static int16_t pcm[4096 * 2];
+    if (!g_audio_sink || !buf || !frames) return;
+    if (frames > 4096) frames = 4096;
+    for (uint32_t i = 0; i < frames; i++) {
+        uint32_t a = buf + i * (mono ? 2u : 4u);
+        pcm[i * 2]     = (int16_t)psp_read16(a);
+        pcm[i * 2 + 1] = mono ? pcm[i * 2] : (int16_t)psp_read16(a + 2);
+    }
+    g_audio_sink(ch, pcm, (int)frames, voll, volr);
+}
+
 static void hle_ChReserve(void) {
     /* (channel, samplecount, format) -- channel -1 means "any". */
     int32_t ch = (int32_t)psp_arg(0);
@@ -188,13 +204,27 @@ static void hle_ChRelease(void) {
 /* Output blocks on hardware until the previous buffer drains, which is what
  * paces a game's audio thread. With nothing consuming samples it returns
  * immediately -- the block count is what tells you audio is flowing. */
-static void hle_Output(void) {
+static void output_channel(uint32_t ch, uint32_t buf, int voll, int volr) {
     g_audio_blocks++;
-    uint32_t n = psp_arg(0) < AUDIO_CHANNELS ? g_audio[psp_arg(0)].samples : 0;
+    uint32_t n = ch < AUDIO_CHANNELS ? g_audio[ch].samples : 0;
+    if (ch < AUDIO_CHANNELS)
+        audio_submit((int)ch, buf, n, g_audio[ch].format == 0x10, voll, volr);
     /* PES6PORT: block for the buffer's play time (44.1 kHz) on the virtual
      * clock. Returning at once let the sound thread spin and starve its peers. */
     psp_thread_sleep_usec((uint64_t)(n ? n : 256) * 1000000ull / 44100ull);
     psp_ret(n);
+}
+/* (channel, volume, buffer) and (channel, left, right, buffer) */
+static void hle_Output(void) { output_channel(psp_arg(0), psp_arg(2), (int)psp_arg(1), (int)psp_arg(1)); }
+static void hle_OutputPanned(void) { output_channel(psp_arg(0), psp_arg(3), (int)psp_arg(1), (int)psp_arg(2)); }
+
+static void hle_SetChannelDataLen(void) {
+    if (psp_arg(0) < AUDIO_CHANNELS) g_audio[psp_arg(0)].samples = psp_arg(1);
+    psp_ret(0);
+}
+static void hle_ChangeChannelConfig(void) {
+    if (psp_arg(0) < AUDIO_CHANNELS) g_audio[psp_arg(0)].format = psp_arg(1);
+    psp_ret(0);
 }
 
 /* sceAudioOutput2*: one stereo channel. Blocking is what paces the mixer. */
@@ -203,6 +233,7 @@ static void hle_Output2Reserve(void) { g_output2_samples = psp_arg(0); psp_ret(0
 static void hle_Output2Release(void) { psp_ret(0); }
 static void hle_Output2Blocking(void) {
     g_audio_blocks++;
+    audio_submit(AUDIO_CHANNELS, psp_arg(1), g_output2_samples, 0, (int)psp_arg(0), (int)psp_arg(0));
     psp_thread_sleep_usec((uint64_t)g_output2_samples * 1000000ull / 44100ull);
     psp_ret(g_output2_samples);
 }
@@ -720,11 +751,11 @@ void psp_misc_register(void) {
     psp_hle_register(0x01562BA3, "sceAudio", "sceAudioOutput2Reserve",        hle_Output2Reserve);
     psp_hle_register(0x43196845, "sceAudio", "sceAudioOutput2Release",        hle_Output2Release);
     psp_hle_register(0x2D53F36E, "sceAudio", "sceAudioOutput2OutputBlocking", hle_Output2Blocking);
-    psp_hle_register(0x13F592BC, "sceAudio", "sceAudioOutputPannedBlocking", hle_Output);
-    psp_hle_register(0xE2D56B2D, "sceAudio", "sceAudioOutputPanned",         hle_Output);
+    psp_hle_register(0x13F592BC, "sceAudio", "sceAudioOutputPannedBlocking", hle_OutputPanned);
+    psp_hle_register(0xE2D56B2D, "sceAudio", "sceAudioOutputPanned",         hle_OutputPanned);
     psp_hle_register(0xB011922F, "sceAudio", "sceAudioGetChannelRestLength", hle_GetChannelRestLength);
-    psp_hle_register(0xCB2E439E, "sceAudio", "sceAudioSetChannelDataLen",    hle_ok);
-    psp_hle_register(0x95FD0C2D, "sceAudio", "sceAudioChangeChannelConfig",  hle_ok);
+    psp_hle_register(0xCB2E439E, "sceAudio", "sceAudioSetChannelDataLen",    hle_SetChannelDataLen);
+    psp_hle_register(0x95FD0C2D, "sceAudio", "sceAudioChangeChannelConfig",  hle_ChangeChannelConfig);
     psp_hle_register(0xB7E1D8E7, "sceAudio", "sceAudioChangeChannelVolume",  hle_ok);
 
     psp_hle_register(0xCA04A2B9, "InterruptManager", "sceKernelRegisterSubIntrHandler", hle_RegisterSubIntr);
