@@ -117,6 +117,10 @@ int psp_display_capture(const char *path) {
 
 /* ---- the calls ----------------------------------------------------------- */
 
+/* Waktu virtual tidak memodelkan lamanya vblank; bergantian agar loop yang
+ * menunggu salah satu keadaan tetap maju. */
+static void hle_IsVblank(void) { static uint32_t v; psp_ret(v ^= 1); }
+
 static void hle_SetMode(void) {
     g_mode   = psp_arg(0);
     g_mode_w = psp_arg(1);
@@ -184,6 +188,7 @@ void psp_display_register(void) {
     psp_hle_register(0x36CDFADE, "sceDisplay", "sceDisplayWaitVblank",        hle_WaitVblank);
     psp_hle_register(0x46F186C3, "sceDisplay", "sceDisplayWaitVblankStartCB", hle_WaitVblank);
     psp_hle_register(0x984C27E7, "sceDisplay", "sceDisplayWaitVblankStart",   hle_WaitVblank);
+    psp_hle_register(0x4D4E10EC, "sceDisplay", "sceDisplayIsVblank",          hle_IsVblank);
     psp_hle_register(0x9C6EAAD7, "sceDisplay", "sceDisplayGetVcount",         hle_GetVcount);
     psp_hle_register(0x773DD3A3, "sceDisplay", "sceDisplayGetCurrentHcount",  hle_GetCurrentHcount);
     psp_hle_register(0xDBA6C4C4, "sceDisplay", "sceDisplayGetFramePerSec",    hle_GetFramePerSec);

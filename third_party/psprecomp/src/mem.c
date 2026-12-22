@@ -146,7 +146,9 @@ int psp_mem_map_module(uint32_t base, uint32_t size) {
 
 void *psp_mem_ptr(uint32_t addr, uint32_t size) {
     /* Collapse the three cache-behaviour mirrors onto one backing store. */
-    const uint32_t a = addr & PSP_ADDR_MASK;
+    uint32_t a = addr & PSP_ADDR_MASK;
+    /* VRAM 2 MB muncul empat kali berturut-turut mulai 0x04000000. */
+    if (a - PSP_VRAM_BASE < 4u * PSP_VRAM_SIZE) a = PSP_VRAM_BASE | (a & (PSP_VRAM_SIZE - 1u));
 
     /* Checked first: a module linked at 0 would otherwise fall through every
      * region test and read as unmapped. */

@@ -14,6 +14,7 @@
 
 void psp_recomp_register(void);
 void psp_threadman_run(void);
+void psp_ctrl_set(uint32_t buttons, uint8_t ax, uint8_t ay);
 void psp_set_vblank_hook(void (*fn)(void));
 
 static void wait_exit(const char *msg) {
@@ -35,12 +36,32 @@ static void quit_game(void) {
     exit(0);                  /* vkp_shutdown lewat atexit */
 }
 
+/* Tombol Switch -> bit sceCtrl. Posisi tombol sama dengan PSP: A=lingkaran (OK di game
+ * Jepang), B=silang, X=segitiga, Y=kotak. Stik kiri = analog. */
+static void feed_pad(void) {
+    static const struct { u64 nx; uint32_t psp; } map[] = {
+        { HidNpadButton_Minus, 0x0001 }, { HidNpadButton_Plus,  0x0008 },
+        { HidNpadButton_Up,    0x0010 }, { HidNpadButton_Right, 0x0020 },
+        { HidNpadButton_Down,  0x0040 }, { HidNpadButton_Left,  0x0080 },
+        { HidNpadButton_L,     0x0100 }, { HidNpadButton_R,     0x0200 },
+        { HidNpadButton_X,     0x1000 }, { HidNpadButton_A,     0x2000 },
+        { HidNpadButton_B,     0x4000 }, { HidNpadButton_Y,     0x8000 },
+    };
+    const u64 held = padGetButtons(&g_pad);
+    uint32_t bits = 0;
+    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
+        if (held & map[i].nx) bits |= map[i].psp;
+    const HidAnalogStickState s = padGetStickPos(&g_pad, 0);
+    psp_ctrl_set(bits, (uint8_t)((s.x + 32768) >> 8), (uint8_t)((32767 - s.y) >> 8));
+}
+
 /* Satu frame: tampilkan, lalu cek tombol keluar (+ dan - bersamaan). */
 static void frame(int stopped) {
     if (!appletMainLoop()) quit_game();
     padUpdate(&g_pad);
     const u64 held = padGetButtons(&g_pad);
     if ((held & HidNpadButton_Plus) && (held & HidNpadButton_Minus)) quit_game();
+    feed_pad();
     vkp_present(stopped);
 }
 

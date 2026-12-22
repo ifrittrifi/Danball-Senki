@@ -190,6 +190,9 @@ typedef struct { uint32_t uid; uint32_t handler, arg; uint64_t fire_at; int used
 #define TH_SWITCH_USEC 20u
 static uint64_t  g_now;
 static psp_alarm g_alarm[MAX_ALARMS];
+#define MAX_PENDING_INTR 64
+static struct { uint32_t handler, a0, a1, a2; } g_pending[MAX_PENDING_INTR];
+static int g_pending_count;
 static uint32_t  g_intr_stack;      /* guest stack for alarm handlers */
 
 static int      g_rt;               /* real-time mode */
@@ -271,6 +274,7 @@ void psp_threadman_reset(void) {
     memset(g_flag, 0, sizeof g_flag);
     memset(g_cb, 0, sizeof g_cb);
     memset(g_alarm, 0, sizeof g_alarm);
+    g_pending_count = 0;
     memset(g_vblank_intr, 0, sizeof g_vblank_intr);
     g_next_vblank = PSP_VBLANK_USEC;
     g_now = 0;
@@ -368,6 +372,37 @@ static void alarm_fire(psp_alarm *a) {
     else                  a->used = 0;
 }
 
+/* Interupsi yang diminta firmware lain (GE finish/signal). Disimpan dulu lalu
+ * dikirim dari scheduler, seperti alarm: handler jalan di konteks interupsi. */
+
+void psp_post_interrupt(uint32_t handler, uint32_t a0, uint32_t a1, uint32_t a2) {
+    if (!handler) return;
+    if (g_pending_count >= MAX_PENDING_INTR) {
+        fprintf(stderr, "psprecomp: antrean interupsi penuh, 0x%08X dibuang\n", handler);
+        return;
+    }
+    g_pending[g_pending_count].handler = handler;
+    g_pending[g_pending_count].a0 = a0;
+    g_pending[g_pending_count].a1 = a1;
+    g_pending[g_pending_count].a2 = a2;
+    g_pending_count++;
+}
+
+static void pending_fire(void) {
+    for (int i = 0; i < g_pending_count; i++) {   /* handler boleh menambah lagi */
+        psp_cpu_state saved = psp_cpu;
+        if (!g_intr_stack) g_intr_stack = psp_sysmem_alloc(0x4000, 1);
+        psp_cpu.r[PSP_REG_A0] = g_pending[i].a0;
+        psp_cpu.r[PSP_REG_A1] = g_pending[i].a1;
+        psp_cpu.r[PSP_REG_A2] = g_pending[i].a2;
+        psp_cpu.r[PSP_REG_SP] = (g_intr_stack + 0x4000 - 64) & ~15u;
+        psp_cpu.r[PSP_REG_RA] = 0;
+        psp_dispatch(g_pending[i].handler);
+        psp_cpu = saved;
+    }
+    g_pending_count = 0;
+}
+
 /* PES6PORT: called once per virtual vblank, on the scheduler's own (host main
  * thread) stack -- where a host presents the frame, polls input and waits for
  * real time to catch up with guest time. */
@@ -389,6 +424,7 @@ void psp_add_vblank_task(void (*fn)(void)) {
 
 /* Wake sleepers and fire alarms whose time has come. */
 static void timers_poll(void) {
+    pending_fire();
     for (int i = 0; i < MAX_THREADS; i++) {
         psp_thread *t = &g_thread[i];
         if (t->used && t->state == TH_BLOCKED && t->wait_kind == WAIT_TIME && t->wake_at <= g_now) {
@@ -731,6 +767,7 @@ static void hle_WaitSema(void) {
 
 #define PSP_EVENT_WAITOR   0x01
 #define PSP_EVENT_WAITCLEAR 0x20
+#define PSP_EVENT_WAITCLEARALL 0x10
 
 static void hle_CreateEventFlag(void) {
     psp_evflag *f = NULL;
@@ -786,7 +823,8 @@ static void hle_WaitEventFlag(void) {
         g_current->state = TH_BLOCKED;
         yield_to_base();
     }
-    if (mode & PSP_EVENT_WAITCLEAR) f->pattern &= ~bits;
+    if (mode & PSP_EVENT_WAITCLEARALL) f->pattern = 0;
+    else if (mode & PSP_EVENT_WAITCLEAR) f->pattern &= ~bits;
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 

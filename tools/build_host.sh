@@ -6,7 +6,7 @@ P=third_party/psprecomp
 cmake -S $P -B out/psprecomp -DCMAKE_C_STANDARD_LIBRARIES=-lm
 cmake --build out/psprecomp -j"$(nproc)"
 mkdir -p out/obj
-CF="-O0 -g0 -w -foptimize-sibling-calls -fno-strict-aliasing -fwrapv -I$P/include -Igenerated"
+CF="-O1 -g0 -w -foptimize-sibling-calls -fno-var-tracking -fno-strict-aliasing -fwrapv -I$P/include -Igenerated"
 for f in generated/*.c; do
     echo "gcc $CF -c $f -o out/obj/$(basename "$f" .c).o"
 done | xargs -P"$(nproc)" -I{} sh -c '{}'

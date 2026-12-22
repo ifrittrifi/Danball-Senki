@@ -264,6 +264,25 @@ static void hle_Printf(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
+/* Sisa memori. Game memakainya untuk menentukan ukuran pool; nilai 0 membuat
+ * ukurannya jadi negatif. */
+static void hle_TotalFreeMemSize(void) { psp_ret(psp_sysmem_free() & ~0xFFu); }
+
+static void hle_MaxFreeMemSize(void) {
+    uint32_t best = 0, at = (g_heap_lo + 0xFF) & ~0xFFu;
+    while (at < g_heap_hi) {
+        /* blok terpakai terdekat yang berakhir di atas `at` */
+        uint32_t start = g_heap_hi, end = g_heap_hi;
+        for (int i = 0; i < MAX_BLOCKS; i++) {
+            const uint32_t b = g_block[i].addr, e = b + g_block[i].size;
+            if (g_block[i].used && e > at && b < start) { start = b; end = e; }
+        }
+        if (start > at && start - at > best) best = start - at;
+        at = (end + 0xFF) & ~0xFFu;
+    }
+    psp_ret(best);
+}
+
 void psp_sysmem_register(void) {
     /* NIDs are SHA-1(name)[0:4] little-endian; tests/test_hle.c verifies every
      * pair below, so a mistyped NID cannot survive. */
@@ -273,4 +292,6 @@ void psp_sysmem_register(void) {
     psp_hle_register(0x7591C7DB, "SysMemUserForUser", "sceKernelSetCompiledSdkVersion",hle_SetCompiledSdkVersion);
     psp_hle_register(0xF77D77CB, "SysMemUserForUser", "sceKernelSetCompilerVersion",   hle_SetCompilerVersion);
     psp_hle_register(0x13A5ABEF, "SysMemUserForUser", "sceKernelPrintf",               hle_Printf);
+    psp_hle_register(0xF919F628, "SysMemUserForUser", "sceKernelTotalFreeMemSize",     hle_TotalFreeMemSize);
+    psp_hle_register(0xA291F107, "SysMemUserForUser", "sceKernelMaxFreeMemSize",       hle_MaxFreeMemSize);
 }

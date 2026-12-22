@@ -81,7 +81,13 @@ int psp_mem_watch_hits(void);
  * absorb writes instead of dropping them; the checked path (and its write watchpoint) is what
  * the trace build keeps. Every translation unit must agree on PSP_MEM_FAST. */
 extern uint8_t *psp_mem_base;
-#define PSP_HOST(addr) (psp_mem_base + ((addr) & PSP_ADDR_MASK))
+static inline uint8_t *psp_host(uint32_t addr) {
+    uint32_t a = addr & PSP_ADDR_MASK;
+    if (a - PSP_VRAM_BASE < 4u * PSP_VRAM_SIZE)          /* cermin VRAM 2 MB */
+        a = PSP_VRAM_BASE | (a & (PSP_VRAM_SIZE - 1u));
+    return psp_mem_base + a;
+}
+#define PSP_HOST(addr) psp_host(addr)
 static inline uint8_t  psp_read8 (uint32_t addr) { return *PSP_HOST(addr); }
 static inline uint16_t psp_read16(uint32_t addr) { uint16_t v; memcpy(&v, PSP_HOST(addr), 2); return v; }
 static inline uint32_t psp_read32(uint32_t addr) { uint32_t v; memcpy(&v, PSP_HOST(addr), 4); return v; }

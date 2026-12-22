@@ -70,6 +70,7 @@ typedef struct {
     uint32_t origin;
     int      used;
     int      done;
+    int cbid, after_signal;
 } ge_queue;
 
 static ge_queue g_queue[MAX_QUEUES];
@@ -88,7 +89,11 @@ static struct {
     uint64_t finishes;
 } g_ge;
 
+#define MAX_GE_CALLBACKS 16
+static struct { uint32_t signal, signal_arg, finish, finish_arg; int used; } g_gecb[MAX_GE_CALLBACKS];
+
 void psp_ge_reset(void) {
+    memset(g_gecb, 0, sizeof g_gecb);
     memset(g_queue, 0, sizeof g_queue);
     memset(&g_ge, 0, sizeof g_ge);
     psp_render_reset_pixels();
@@ -252,6 +257,15 @@ static void draw_prim(uint32_t type, uint32_t count) {
  * The budget is not paranoia: a list whose JUMP forms a cycle is a normal
  * intermediate state while the CPU is still writing, and without a bound a
  * malformed or partially-written list hangs the host with no diagnostic. */
+/* sceGeSetCallback: PspGeCallbackData { signal_func, signal_arg, finish_func, finish_arg } */
+void psp_post_interrupt(uint32_t handler, uint32_t a0, uint32_t a1, uint32_t a2);
+
+static void raise_callback(const ge_queue *q, int finish, uint32_t value) {
+    if (q->cbid < 0 || q->cbid >= MAX_GE_CALLBACKS || !g_gecb[q->cbid].used) return;
+    if (finish) psp_post_interrupt(g_gecb[q->cbid].finish, value, g_gecb[q->cbid].finish_arg, q->list);
+    else        psp_post_interrupt(g_gecb[q->cbid].signal, value, g_gecb[q->cbid].signal_arg, q->list);
+}
+
 static void run_list(ge_queue *q) {
     uint32_t stack[GE_STACK];
     int sp = 0;
@@ -260,7 +274,8 @@ static void run_list(ge_queue *q) {
     g_ge.lists++;
 
     while (budget--) {
-        if (q->stall && q->list == q->stall) break;   /* caught up to the CPU */
+        /* 0x08.. (cached) dan 0x48.. (uncached) memori yang sama. */
+        if (q->stall && !((q->list ^ q->stall) & PSP_ADDR_MASK)) break;   /* caught up to the CPU */
 
         uint32_t word = psp_read32(q->list);
         uint32_t cmd  = word >> 24;
@@ -305,14 +320,17 @@ static void run_list(ge_queue *q) {
             break;
 
         case GE_END:
+            if (q->after_signal) { q->after_signal = 0; break; }
+            /* fall through */
         case GE_FINISH:
-            if (cmd == GE_FINISH) g_ge.finishes++;
+            if (cmd == GE_FINISH) { g_ge.finishes++; raise_callback(q, 1, arg & 0xFFFF); }
             q->done = 1;
             return;
 
         case GE_SIGNAL:
-            /* Raises a callback on hardware. Callbacks are not delivered yet
-             * (no scheduler), so this is recorded and ignored. */
+            raise_callback(q, 0, arg & 0xFFFF);
+            /* END berikutnya milik sinyal ini, walau baru tiba setelah stall maju. */
+            q->after_signal = 1;
             break;
 
         case GE_BASE:        q->base = (arg & 0xFF0000) << 8; break;
@@ -372,6 +390,7 @@ static void enqueue(int head) {
     q->stall = psp_arg(1) & ~3u;
     q->used  = 1;
     (void)head;
+    q->cbid  = (int)psp_arg(2);
 
     /* Hardware runs the list asynchronously. We run it here and finish before
      * returning, which is indistinguishable from the game's point of view
@@ -400,8 +419,24 @@ static void hle_DrawSync(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 static void hle_Break(void)    { psp_ret(SCE_KERNEL_ERROR_OK); }
 static void hle_Continue(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
-static void hle_SetCallback(void)   { psp_ret(0); }
-static void hle_UnsetCallback(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
+static void hle_SetCallback(void) {
+    const uint32_t p = psp_arg(0);
+    for (int i = 0; i < MAX_GE_CALLBACKS; i++) {
+        if (g_gecb[i].used) continue;
+        g_gecb[i].signal     = psp_read32(p);
+        g_gecb[i].signal_arg = psp_read32(p + 4);
+        g_gecb[i].finish     = psp_read32(p + 8);
+        g_gecb[i].finish_arg = psp_read32(p + 12);
+        g_gecb[i].used = 1;
+        psp_ret(i);
+        return;
+    }
+    psp_ret(SCE_KERNEL_ERROR_NO_MEMORY);
+}
+static void hle_UnsetCallback(void) {
+    if (psp_arg(0) < MAX_GE_CALLBACKS) g_gecb[psp_arg(0)].used = 0;
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
 
 /* eDRAM is the GPU-visible VRAM window: 2 MB at 0x04000000. */
 static void hle_EdramGetAddr(void) { psp_ret(PSP_VRAM_BASE); }

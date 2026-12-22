@@ -8,6 +8,23 @@
 void psp_recomp_register(void);
 void psp_threadman_run(void);
 void psp_unimplemented(uint32_t, const char *);
+void psp_set_vblank_hook(void (*fn)(void));
+void psp_threadman_dump(FILE *out);
+void psp_ge_dump_stats(FILE *out);
+int  psp_display_capture(const char *path);
+/* DSW_DUMP=n: setelah n vblank, cetak status semua thread lalu berhenti. */
+static long g_dump_after, g_vblanks;
+static void on_vblank(void) {
+    if (++g_vblanks == g_dump_after) {
+        psp_threadman_dump(stderr);
+        psp_ge_dump_stats(stderr);
+        if (getenv("DSW_SHOT")) psp_display_capture(getenv("DSW_SHOT"));
+        const char *m = getenv("DSW_MEM");          /* alamat hex: cetak 40 word */
+        if (m) for (uint32_t a = strtoul(m, 0, 16), i = 0; i < 40; i++)
+            fprintf(stderr, "%08X: %08X\n", a + 4 * i, psp_read32(a + 4 * i));
+        exit(0);
+    }
+}
 int main(int argc, char **argv) {
     FILE *f = fopen(argv[1], "rb"); if (!f) return 1;
     unsigned char *b = malloc(8u << 20); size_t n = fread(b, 1, 8u << 20, f); fclose(f);
@@ -29,6 +46,7 @@ int main(int argc, char **argv) {
     psp_cpu.r[29] = 0x09FFF000;
     psp_cpu.r[31] = 0;
     fprintf(stderr, "start module_start 0x08806480, end of image 0x%08X\n", end);
+    if (getenv("DSW_DUMP")) { g_dump_after = atol(getenv("DSW_DUMP")); psp_set_vblank_hook(on_vblank); }
     psp_dispatch(0x08806480);
     psp_threadman_run();
     fprintf(stderr, "stopped after %u dispatches\n", psp_dispatch_count());
