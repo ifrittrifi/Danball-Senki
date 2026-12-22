@@ -95,7 +95,7 @@ int main(void) {
     CHECK(an.insns == 8, "all eight instructions visited, got %llu",
           (unsigned long long)an.insns);
 
-    emit_opts o;
+    emit_opts o = {0};
     o.outdir = ".";
     o.prefix = "t_emit";
     o.module = "synthetic";
