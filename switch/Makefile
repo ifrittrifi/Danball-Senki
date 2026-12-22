@@ -20,15 +20,15 @@ SRCS := switch/main.c \
         $(wildcard generated/*.c)
 OBJS := $(SRCS:%.c=$(OUT)/%.o)
 
-all: $(OUT)/dsw-test.nro
+all: $(OUT)/Danball-Senki.nro
 
 $(OUT)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OUT)/dsw-test.elf: $(OBJS)
+$(OUT)/Danball-Senki.elf: $(OBJS)
 	$(CC) $(ARCH) -specs=$(DEVKITPRO)/libnx/switch.specs -Wl,--gc-sections $(OBJS) -L$(DEVKITPRO)/libnx/lib -lnx -lm -o $@
 
-$(OUT)/dsw-test.nro: $(OUT)/dsw-test.elf
-	$(DEVKITPRO)/tools/bin/nacptool --create "Danball Senki W (uji)" "homebrew" "0.1" $(OUT)/dsw.nacp
+$(OUT)/Danball-Senki.nro: $(OUT)/Danball-Senki.elf
+	$(DEVKITPRO)/tools/bin/nacptool --create "Danball Senki W" "homebrew" "0.1" $(OUT)/dsw.nacp
 	$(DEVKITPRO)/tools/bin/elf2nro $< $@ --nacp=$(OUT)/dsw.nacp

@@ -590,6 +590,30 @@ void psp_import_08BB8AC4(void) { PSP_ENTER(0x08BB8AC4u); psp_hle_call(0x50F0C1EC
 /* SysMemUserForUser :: NID 0xF919F628 */
 void psp_import_08BB8A6C(void) { PSP_ENTER(0x08BB8A6Cu); psp_hle_call(0xF919F628u); }
 
+/* IoFileMgrForUser :: NID 0x54F5FB11 */
+void psp_import_08BB8B44(void) { PSP_ENTER(0x08BB8B44u); psp_hle_call(0x54F5FB11u); }
+
+/* Kernel_Library :: NID 0xD13BDE95 */
+void psp_import_08BB8B04(void) { PSP_ENTER(0x08BB8B04u); psp_hle_call(0xD13BDE95u); }
+
+/* ThreadManForUser :: NID 0x52089CA1 */
+void psp_import_08BB89A4(void) { PSP_ENTER(0x08BB89A4u); psp_hle_call(0x52089CA1u); }
+
+/* IoFileMgrForUser :: NID 0x63632449 */
+void psp_import_08BB8B4C(void) { PSP_ENTER(0x08BB8B4Cu); psp_hle_call(0x63632449u); }
+
+/* ModuleMgrForUser :: NID 0xD8B73127 */
+void psp_import_08BB8AB4(void) { PSP_ENTER(0x08BB8AB4u); psp_hle_call(0xD8B73127u); }
+
+/* SysMemUserForUser :: NID 0x358CA1BB */
+void psp_import_08BB8A7C(void) { PSP_ENTER(0x08BB8A7Cu); psp_hle_call(0x358CA1BBu); }
+
+/* SysMemUserForUser :: NID 0xF77D77CB */
+void psp_import_08BB8A64(void) { PSP_ENTER(0x08BB8A64u); psp_hle_call(0xF77D77CBu); }
+
+/* ThreadManForUser :: NID 0x369ED59D */
+void psp_import_08BB8974(void) { PSP_ENTER(0x08BB8974u); psp_hle_call(0x369ED59Du); }
+
 /* sceCtrl :: NID 0x3A622550 */
 void psp_import_08BB8EB4(void) { PSP_ENTER(0x08BB8EB4u); psp_hle_call(0x3A622550u); }
 
@@ -728,35 +752,11 @@ void psp_import_08BB8F7C(void) { PSP_ENTER(0x08BB8F7Cu); psp_hle_call(0x01562BA3
 /* SysMemUserForUser :: NID 0xB6D61D02 */
 void psp_import_08BB8A5C(void) { PSP_ENTER(0x08BB8A5Cu); psp_hle_call(0xB6D61D02u); }
 
-/* SysMemUserForUser :: NID 0x358CA1BB */
-void psp_import_08BB8A7C(void) { PSP_ENTER(0x08BB8A7Cu); psp_hle_call(0x358CA1BBu); }
-
-/* SysMemUserForUser :: NID 0xF77D77CB */
-void psp_import_08BB8A64(void) { PSP_ENTER(0x08BB8A64u); psp_hle_call(0xF77D77CBu); }
-
-/* ThreadManForUser :: NID 0x369ED59D */
-void psp_import_08BB8974(void) { PSP_ENTER(0x08BB8974u); psp_hle_call(0x369ED59Du); }
-
 /* sceGe_user :: NID 0xE47E40E4 */
 void psp_import_08BB8834(void) { PSP_ENTER(0x08BB8834u); psp_hle_call(0xE47E40E4u); }
 
 /* sceGe_user :: NID 0x1F6752AD */
 void psp_import_08BB87FC(void) { PSP_ENTER(0x08BB87FCu); psp_hle_call(0x1F6752ADu); }
-
-/* IoFileMgrForUser :: NID 0x54F5FB11 */
-void psp_import_08BB8B44(void) { PSP_ENTER(0x08BB8B44u); psp_hle_call(0x54F5FB11u); }
-
-/* Kernel_Library :: NID 0xD13BDE95 */
-void psp_import_08BB8B04(void) { PSP_ENTER(0x08BB8B04u); psp_hle_call(0xD13BDE95u); }
-
-/* ThreadManForUser :: NID 0x52089CA1 */
-void psp_import_08BB89A4(void) { PSP_ENTER(0x08BB89A4u); psp_hle_call(0x52089CA1u); }
-
-/* IoFileMgrForUser :: NID 0x63632449 */
-void psp_import_08BB8B4C(void) { PSP_ENTER(0x08BB8B4Cu); psp_hle_call(0x63632449u); }
-
-/* ModuleMgrForUser :: NID 0xD8B73127 */
-void psp_import_08BB8AB4(void) { PSP_ENTER(0x08BB8AB4u); psp_hle_call(0xD8B73127u); }
 
 /* sceUtility :: NID 0x434D4B3A */
 void psp_import_08BB905C(void) { PSP_ENTER(0x08BB905Cu); psp_hle_call(0x434D4B3Au); }

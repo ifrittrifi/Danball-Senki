@@ -829,12 +829,18 @@ static void emit_simple(ectx *c, const a_insn *in, const char *ind) {
     case A_MTV: case A_MTVC:
         fprintf(f, "%spsp_mtv(%u, %s);\n", ind, in->raw & 0xFF, rt); return;
     case A_MFV: case A_MFVC:
-        if (DEST_ZERO(in->rt)) break;
+        if (DEST_ZERO(in->rt)) {   /* a VFPU sync idiom: nothing to do */
+            fprintf(f, "%s;\n", ind); return;
+        }
         fprintf(f, "%s%s = psp_mfv(%u);\n", ind, rt, in->raw & 0xFF); return;
     case A_VFPU_UNKNOWN: {
         /* VFPU4 ops the decoder does not name: 0xD0 group, selector in bits
          * 16-22 (vuc2i, vi2uc, vsrt1-4, vbfy1/2, vocp, vsocp, vfad, vavg,
          * vsgn). Operand size is split across bits 7 and 15. */
+        /* vnop, vsync, vflush: pipeline control, no architectural effect. */
+        if (in->raw == 0xFFFF0000u || in->raw == 0xFFFF0320u || in->raw == 0xFFFF040Du) {
+            fprintf(f, "%s;\n", ind); return;
+        }
         uint32_t sel = (in->raw >> 16) & 0x7F;
         if ((in->raw >> 24) == 0xD0 && !((in->raw >> 23) & 1) &&
             (sel == 0x38 || sel == 0x3C || (sel >= 0x40 && sel <= 0x4A))) {

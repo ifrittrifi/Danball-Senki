@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   nro:
-    name: dsw-test.nro (Switch)
+    name: Danball-Senki.nro (Switch)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     container: devkitpro/devkita64:latest
@@ -18,8 +18,8 @@ jobs:
       - run: make -f switch/Makefile -j"$(nproc)"
       - uses: actions/upload-artifact@v4
         with:
-          name: dsw-test-nro
-          path: out/nx/dsw-test.nro
+          name: Danball-Senki-nro
+          path: out/nx/Danball-Senki.nro
           if-no-files-found: error
           retention-days: 7
 

@@ -134,7 +134,7 @@ static void host_stack_free(void *stack) {
 enum { TH_DORMANT = 0, TH_READY, TH_RUNNING, TH_BLOCKED };
 
 /* What a blocked thread is waiting on. */
-enum { WAIT_NONE = 0, WAIT_SEMA, WAIT_FLAG, WAIT_THREAD, WAIT_TIME, WAIT_SLEEP };
+enum { WAIT_NONE = 0, WAIT_SEMA, WAIT_FLAG, WAIT_THREAD, WAIT_TIME, WAIT_SLEEP, WAIT_MUTEX, WAIT_FPL };
 
 typedef struct {
     uint32_t uid;
@@ -977,7 +977,239 @@ static void hle_ReferEventFlagStatus(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
+/* ---- mutex, lightweight mutex, fixed-size pools -------------------------- */
+/* Lock/allocate timeouts are not honoured yet: a waiter blocks until woken,
+ * as hle_WaitSema does. */
+
+#define MAX_MUTEX 256
+#define MAX_FPL   64
+#define FPL_MAX_BLOCKS 1024
+#define MUTEX_RECURSIVE 0x200u
+
+typedef struct { uint32_t uid, attr, owner; int32_t count; int used; } psp_mutex;
+typedef struct {
+    uint32_t uid, addr, stride, blocks; int used;
+    uint8_t  taken[FPL_MAX_BLOCKS];
+} psp_fpl;
+
+static psp_mutex g_mutex[MAX_MUTEX];
+static psp_fpl   g_fpl[MAX_FPL];
+
+static uint32_t self_uid(void) { return g_current ? g_current->uid : 1u; }
+
+static void block_on(int kind, uint32_t id) {
+    g_current->wait_kind = kind;
+    g_current->wait_id = id;
+    g_current->state = TH_BLOCKED;
+    yield_to_base();
+}
+
+static psp_mutex *find_mutex(uint32_t id) {
+    for (int i = 0; i < MAX_MUTEX; i++)
+        if (g_mutex[i].used && g_mutex[i].uid == id) return &g_mutex[i];
+    return NULL;
+}
+
+static psp_mutex *new_mutex(uint32_t attr, int32_t initial) {
+    for (int i = 0; i < MAX_MUTEX; i++) {
+        psp_mutex *m = &g_mutex[i];
+        if (m->used) continue;
+        m->used = 1;
+        m->uid = g_next_uid++;
+        m->attr = attr;
+        m->count = initial;
+        m->owner = initial ? self_uid() : 0;
+        return m;
+    }
+    return NULL;
+}
+
+/* Returns 0 or an error code. */
+static uint32_t mutex_lock(psp_mutex *m, int32_t n, int may_block) {
+    const uint32_t me = self_uid(), id = m->uid;
+    if (n <= 0) return SCE_KERNEL_ERROR_ERROR;
+    while (m->count > 0 && m->owner != me) {
+        if (!may_block || !g_current) return SCE_KERNEL_ERROR_WAIT_TIMEOUT;
+        block_on(WAIT_MUTEX, id);
+        if (!m->used || m->uid != id) return SCE_KERNEL_ERROR_UNKNOWN_UID;
+    }
+    if (m->count > 0 && !(m->attr & MUTEX_RECURSIVE)) return SCE_KERNEL_ERROR_ERROR;
+    m->owner = me;
+    m->count += n;
+    return SCE_KERNEL_ERROR_OK;
+}
+
+static uint32_t mutex_unlock(psp_mutex *m, int32_t n) {
+    if (n <= 0 || m->owner != self_uid() || m->count < n) return SCE_KERNEL_ERROR_ERROR;
+    m->count -= n;
+    if (!m->count) { m->owner = 0; wake_waiters(m->uid, WAIT_MUTEX); }
+    return SCE_KERNEL_ERROR_OK;
+}
+
+static void hle_CreateMutex(void) {   /* (name, attr, initial, opt) */
+    psp_mutex *m = new_mutex(psp_arg(1), (int32_t)psp_arg(2));
+    psp_ret(m ? m->uid : SCE_KERNEL_ERROR_NO_MEMORY);
+}
+static void hle_DeleteMutex(void) {
+    psp_mutex *m = find_mutex(psp_arg(0));
+    if (!m) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
+    m->used = 0;
+    wake_waiters(m->uid, WAIT_MUTEX);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+static void hle_LockMutex(void) {
+    psp_mutex *m = find_mutex(psp_arg(0));
+    psp_ret(m ? mutex_lock(m, (int32_t)psp_arg(1), 1) : SCE_KERNEL_ERROR_UNKNOWN_UID);
+}
+static void hle_TryLockMutex(void) {
+    psp_mutex *m = find_mutex(psp_arg(0));
+    psp_ret(m ? mutex_lock(m, (int32_t)psp_arg(1), 0) : SCE_KERNEL_ERROR_UNKNOWN_UID);
+}
+static void hle_UnlockMutex(void) {
+    psp_mutex *m = find_mutex(psp_arg(0));
+    psp_ret(m ? mutex_unlock(m, (int32_t)psp_arg(1)) : SCE_KERNEL_ERROR_UNKNOWN_UID);
+}
+
+/* The work area keeps lock level, owner, attr and (at +16) the uid. */
+static void lw_sync(uint32_t wa, const psp_mutex *m) {
+    psp_write32(wa, (uint32_t)m->count);
+    psp_write32(wa + 4, m->owner);
+}
+static void hle_CreateLwMutex(void) {   /* (workarea, name, attr, initial, opt) */
+    const uint32_t wa = psp_arg(0);
+    psp_mutex *m = new_mutex(psp_arg(2), (int32_t)psp_arg(3));
+    if (!m) { psp_ret(SCE_KERNEL_ERROR_NO_MEMORY); return; }
+    lw_sync(wa, m);
+    psp_write32(wa + 8, m->attr);
+    psp_write32(wa + 16, m->uid);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+static psp_mutex *lw_find(void) { return find_mutex(psp_read32(psp_arg(0) + 16)); }
+static void hle_DeleteLwMutex(void) {
+    psp_mutex *m = lw_find();
+    if (!m) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
+    m->used = 0;
+    wake_waiters(m->uid, WAIT_MUTEX);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+static void lw_op(int unlock, int may_block) {
+    const uint32_t wa = psp_arg(0);
+    const int32_t n = (int32_t)psp_arg(1);
+    psp_mutex *m = lw_find();
+    if (!m) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
+    const uint32_t r = unlock ? mutex_unlock(m, n) : mutex_lock(m, n, may_block);
+    lw_sync(wa, m);
+    psp_ret(r);
+}
+static void hle_LockLwMutex(void)    { lw_op(0, 1); }
+static void hle_TryLockLwMutex(void) { lw_op(0, 0); }
+static void hle_UnlockLwMutex(void)  { lw_op(1, 0); }
+
+static psp_fpl *find_fpl(uint32_t id) {
+    for (int i = 0; i < MAX_FPL; i++)
+        if (g_fpl[i].used && g_fpl[i].uid == id) return &g_fpl[i];
+    return NULL;
+}
+static void hle_CreateFpl(void) {   /* (name, partition, attr, size, blocks, opt) */
+    const uint32_t size = psp_arg(3), blocks = psp_arg(4);
+    const uint64_t stride = ((uint64_t)size + 3) & ~3ull;
+    if (!size || !blocks || blocks > FPL_MAX_BLOCKS || stride * blocks > 0x02000000u) {
+        psp_ret(SCE_KERNEL_ERROR_NO_MEMORY);
+        return;
+    }
+    for (int i = 0; i < MAX_FPL; i++) {
+        psp_fpl *f = &g_fpl[i];
+        if (f->used) continue;
+        const uint32_t addr = psp_sysmem_alloc((uint32_t)stride * blocks, 0);
+        if (!addr) break;
+        memset(f, 0, sizeof *f);
+        f->used = 1;
+        f->uid = g_next_uid++;
+        f->addr = addr;
+        f->stride = (uint32_t)stride;
+        f->blocks = blocks;
+        psp_ret(f->uid);
+        return;
+    }
+    psp_ret(SCE_KERNEL_ERROR_NO_MEMORY);
+}
+static void fpl_alloc(int may_block) {   /* (uid, void **data, timeout) */
+    const uint32_t id = psp_arg(0), out = psp_arg(1);
+    for (;;) {
+        psp_fpl *f = find_fpl(id);
+        if (!f) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
+        for (uint32_t i = 0; i < f->blocks; i++) {
+            if (f->taken[i]) continue;
+            f->taken[i] = 1;
+            psp_write32(out, f->addr + i * f->stride);
+            psp_ret(SCE_KERNEL_ERROR_OK);
+            return;
+        }
+        if (!may_block || !g_current) { psp_ret(SCE_KERNEL_ERROR_NO_MEMORY); return; }
+        block_on(WAIT_FPL, id);
+    }
+}
+static void hle_AllocateFpl(void)    { fpl_alloc(1); }
+static void hle_TryAllocateFpl(void) { fpl_alloc(0); }
+static void hle_FreeFpl(void) {
+    psp_fpl *f = find_fpl(psp_arg(0));
+    if (!f) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
+    const uint32_t off = psp_arg(1) - f->addr;
+    if (off % f->stride || off / f->stride >= f->blocks || !f->taken[off / f->stride]) {
+        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCK);
+        return;
+    }
+    f->taken[off / f->stride] = 0;
+    wake_waiters(f->uid, WAIT_FPL);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+static void hle_DeleteFpl(void) {
+    psp_fpl *f = find_fpl(psp_arg(0));
+    if (!f) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
+    psp_sysmem_release(f->addr);
+    f->used = 0;
+    wake_waiters(f->uid, WAIT_FPL);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+
+static void hle_Memset(void) {   /* (dst, byte, len) -> dst */
+    const uint32_t d = psp_arg(0), c = psp_arg(1), n = psp_arg(2);
+    for (uint32_t i = 0; i < n; i++) psp_write8(d + i, (uint8_t)c);
+    psp_ret(d);
+}
+static void hle_Memcpy(void) {   /* (dst, src, len) -> dst */
+    const uint32_t d = psp_arg(0), src = psp_arg(1), n = psp_arg(2);
+    for (uint32_t i = 0; i < n; i++) psp_write8(d + i, psp_read8(src + i));
+    psp_ret(d);
+}
+static void hle_GetSystemTimeWide(void) {
+    const uint64_t t = ++g_now;
+    psp_ret((uint32_t)t);
+    psp_cpu.r[PSP_REG_V0 + 1] = (uint32_t)(t >> 32);
+}
+
 void psp_threadman_register(void) {
+    psp_hle_register(0xB7D098C6, "ThreadManForUser", "sceKernelCreateMutex", hle_CreateMutex);
+    psp_hle_register(0xF8170FBE, "ThreadManForUser", "sceKernelDeleteMutex", hle_DeleteMutex);
+    psp_hle_register(0xB011B11F, "ThreadManForUser", "sceKernelLockMutex", hle_LockMutex);
+    psp_hle_register(0x5BF4DD27, "ThreadManForUser", "sceKernelLockMutexCB", hle_LockMutex);
+    psp_hle_register(0x0DDCD2C9, "ThreadManForUser", "sceKernelTryLockMutex", hle_TryLockMutex);
+    psp_hle_register(0x6B30100F, "ThreadManForUser", "sceKernelUnlockMutex", hle_UnlockMutex);
+    psp_hle_register(0x19CFF145, "ThreadManForUser", "sceKernelCreateLwMutex", hle_CreateLwMutex);
+    psp_hle_register(0x60107536, "ThreadManForUser", "sceKernelDeleteLwMutex", hle_DeleteLwMutex);
+    psp_hle_register(0xBEA46419, "Kernel_Library", "sceKernelLockLwMutex", hle_LockLwMutex);
+    psp_hle_register(0x1FC64E09, "Kernel_Library", "sceKernelLockLwMutexCB", hle_LockLwMutex);
+    psp_hle_register(0xDC692EE3, "Kernel_Library", "sceKernelTryLockLwMutex", hle_TryLockLwMutex);
+    psp_hle_register(0x15B6446B, "Kernel_Library", "sceKernelUnlockLwMutex", hle_UnlockLwMutex);
+    psp_hle_register(0xC07BB470, "ThreadManForUser", "sceKernelCreateFpl", hle_CreateFpl);
+    psp_hle_register(0xED1410E0, "ThreadManForUser", "sceKernelDeleteFpl", hle_DeleteFpl);
+    psp_hle_register(0xD979E9BF, "ThreadManForUser", "sceKernelAllocateFpl", hle_AllocateFpl);
+    psp_hle_register(0xE7282CB6, "ThreadManForUser", "sceKernelAllocateFplCB", hle_AllocateFpl);
+    psp_hle_register(0x623AE665, "ThreadManForUser", "sceKernelTryAllocateFpl", hle_TryAllocateFpl);
+    psp_hle_register(0xF6414A71, "ThreadManForUser", "sceKernelFreeFpl", hle_FreeFpl);
+    psp_hle_register(0xA089ECA4, "Kernel_Library", "sceKernelMemset", hle_Memset);
+    psp_hle_register(0x1839852A, "Kernel_Library", "sceKernelMemcpy", hle_Memcpy);
+    psp_hle_register(0x82BC5777, "ThreadManForUser", "sceKernelGetSystemTimeWide", hle_GetSystemTimeWide);
     psp_hle_register(0x6D212BAC, "ThreadManForUser", "sceKernelWaitSemaCB",              hle_WaitSema);
     psp_hle_register(0x349D6D6C, "ThreadManForUser", "sceKernelCheckCallback",           hle_CheckCallback);
     psp_hle_register(0xEDBA5844, "ThreadManForUser", "sceKernelDeleteCallback",          hle_DeleteCallback);
@@ -1012,6 +1244,7 @@ void psp_threadman_register(void) {
     psp_hle_register(0x1FB15A32, "ThreadManForUser", "sceKernelSetEventFlag",            hle_SetEventFlag);
     psp_hle_register(0x812346E4, "ThreadManForUser", "sceKernelClearEventFlag",          hle_ClearEventFlag);
     psp_hle_register(0x402FCF22, "ThreadManForUser", "sceKernelWaitEventFlag",           hle_WaitEventFlag);
+    psp_hle_register(0x328C546A, "ThreadManForUser", "sceKernelWaitEventFlagCB",         hle_WaitEventFlag);
 
     psp_hle_register(0xE81CAF8F, "ThreadManForUser", "sceKernelCreateCallback",          hle_CreateCallback);
 

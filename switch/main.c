@@ -1,4 +1,4 @@
-/* Program uji Switch: menjalankan kode hasil terjemahan dan mencatat ke dsw.log. */
+/* Program uji Switch: menjalankan kode hasil terjemahan dan mencatat ke Danball-Senki.log. */
 #include <psprecomp/cpu.h>
 #include <psprecomp/mem.h>
 #include <psprecomp/hle.h>
@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DIR "sdmc:/switch/dsw/"
+#define DIR "sdmc:/switch/Danball-Senki/"
 
 void psp_recomp_register(void);
 void psp_threadman_run(void);
@@ -27,7 +27,7 @@ static void wait_exit(const char *msg) {
 
 void psp_unimplemented(uint32_t addr, const char *what) {
     fprintf(stderr, "UNIMPLEMENTED at 0x%08X: %s\n", addr, what);
-    wait_exit("Instruksi belum didukung. Lihat dsw.log.");
+    wait_exit("Instruksi belum didukung. Lihat Danball-Senki.log.");
     consoleExit(NULL);
     exit(3);
 }
@@ -58,7 +58,7 @@ static int load_elf(const char *path, uint32_t *end) {
 
 int main(void) {
     consoleInit(NULL);
-    if (freopen(DIR "dsw.log", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    if (freopen(DIR "Danball-Senki.log", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
     printf("Danball Senki W - uji boot\n");
     consoleUpdate(NULL);
 
@@ -78,12 +78,12 @@ int main(void) {
         psp_cpu.r[28] = 0x08DDDA30;   /* gp, dari module info */
         psp_cpu.r[29] = 0x09FFF000;
         psp_cpu.r[31] = 0;
-        printf("Menjalankan... log: " DIR "dsw.log\n");
+        printf("Menjalankan... log: " DIR "Danball-Senki.log\n");
         consoleUpdate(NULL);
         psp_dispatch(0x08806480);
         psp_threadman_run();
         psp_hle_dump_recent(stderr);
-        wait_exit("Selesai. Lihat dsw.log.");
+        wait_exit("Selesai. Lihat Danball-Senki.log.");
     }
     consoleExit(NULL);
     return 0;

@@ -9,21 +9,21 @@ tidak disertakan.
 
 ## Status
 
-- EBOOT (modul `Aska`) didekripsi; 34.759 fungsi diterjemahkan ke C dan terkompilasi di Linux.
-- 249 panggilan sistem dipakai game (294 di tabel impor); 301 instruksi VFPU masih trap.
-- Boot: `module_start` jalan, lalu crash (lompat ke alamat 0). Dugaan: FPL, Mutex, LwMutex,
-  dan `sceKernelMemset` belum diimplementasikan.
-- Belum dikerjakan: data disc, grafis, audio, backend Switch.
+- 34.831 fungsi diterjemahkan; `tools/seeds.txt` berisi alamat fungsi yang dipanggil lewat pointer.
+- Sudah ada: Mutex, LwMutex, FPL, `sceKernelMemset/Memcpy`, `WaitEventFlagCB`.
+- Boot di PC: thread, memori, dan display list GE berjalan, lalu game keluar sendiri
+  (`libc:_exit: something wrong`). Penyebabnya belum diketahui.
+- Belum dikerjakan: data disc, tampilan grafis, audio, input.
 
 ## Workflow (manual)
 
-**Actions > build > Run workflow**, lalu unduh artifact `dsw-test-nro`. Ini program uji boot, bukan
+**Actions > build > Run workflow**, lalu unduh artifact `Danball-Senki-nro`. Ini program uji boot, bukan
 game yang bisa dimainkan. Di SD card:
 
-    sdmc:/switch/dsw/dsw-test.nro
-    sdmc:/switch/dsw/EBOOT.elf     (EBOOT milikmu yang sudah didekripsi)
+    sdmc:/switch/Danball-Senki/Danball-Senki.nro
+    sdmc:/switch/Danball-Senki/EBOOT.elf     (EBOOT milikmu yang sudah didekripsi)
 
-Buka hbmenu lewat sebuah game sambil menahan R. Catatan ada di `sdmc:/switch/dsw/dsw.log`.
+Buka hbmenu lewat sebuah game sambil menahan R. Catatan ada di `sdmc:/switch/Danball-Senki/Danball-Senki.log`.
 
 ## Build sendiri
 
