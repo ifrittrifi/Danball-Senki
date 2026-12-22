@@ -7,6 +7,7 @@
  * clock, and the standard file descriptors.
  */
 
+#include "psprecomp/overlay.h"
 #include "psprecomp/hle.h"
 
 #include <stdio.h>
@@ -38,7 +39,8 @@ static void hle_CpuResumeIntr(void) {
 /* Cache maintenance. There is no cache to write back -- the recompiled code
  * and the GE share one flat backing store -- so these are genuinely no-ops
  * rather than unimplemented. */
-static void hle_CacheOp(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
+/* Game membersihkan cache sesudah memuat kode: saat yang tepat mencari overlay baru. */
+static void hle_CacheOp(void) { psp_ovl_scan(); psp_ret(SCE_KERNEL_ERROR_OK); }
 
 /* PES6PORT: the libc clocks run on the virtual time base from a fixed date
  * (2006-10-13 12:00 UTC), like sceRtc below. A host clock here makes every run
@@ -119,6 +121,8 @@ static void hle_RegisterExitCallback(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 static void hle_GetModuleId(void)          { psp_ret(PSP_MAIN_MODULE_ID); }
 static void hle_GetModuleIdByAddress(void) { psp_ret(PSP_MAIN_MODULE_ID); }
+/* Modul sistem (psmf.prx) digantikan HLE; cukup beri id yang sah. */
+static void hle_LoadModule(void) { static uint32_t id = 0x00050000u; psp_ret(++id); }
 static void hle_ModuleOk(void)             { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 /* ---- sceCtrl ------------------------------------------------------------- */
@@ -688,6 +692,7 @@ void psp_misc_register(void) {
     psp_hle_register_unnamed(0xF9275D98, "ModuleMgrForUser", hle_GetModuleId);
     psp_hle_register(0xF0A26395, "ModuleMgrForUser", "sceKernelGetModuleId",          hle_GetModuleId);
     psp_hle_register(0xD8B73127, "ModuleMgrForUser", "sceKernelGetModuleIdByAddress", hle_GetModuleIdByAddress);
+    psp_hle_register(0x977DE386, "ModuleMgrForUser", "sceKernelLoadModule",           hle_LoadModule);
     psp_hle_register(0x50F0C1EC, "ModuleMgrForUser", "sceKernelStartModule",          hle_ModuleOk);
     psp_hle_register(0xD1FF982A, "ModuleMgrForUser", "sceKernelStopModule",           hle_ModuleOk);
     psp_hle_register(0x2E0911AA, "ModuleMgrForUser", "sceKernelUnloadModule",         hle_ModuleOk);

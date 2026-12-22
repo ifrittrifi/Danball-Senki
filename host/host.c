@@ -25,6 +25,8 @@ static void on_vblank(void) {
         exit(0);
     }
 }
+#include <psprecomp/overlay.h>
+static void unknown_call(uint32_t a) { psp_unimplemented(a, "panggilan ke alamat tak dikenal"); }
 int main(int argc, char **argv) {
     FILE *f = fopen(argv[1], "rb"); if (!f) return 1;
     unsigned char *b = malloc(8u << 20); size_t n = fread(b, 1, 8u << 20, f); fclose(f);
@@ -42,10 +44,29 @@ int main(int argc, char **argv) {
     psp_cpu_reset();
     psp_cpu.r[26] = 0x087F0000; psp_cpu.r[27] = 0x087F1000;
     psp_recomp_register();
+    psp_ovl_init(unknown_call);
     psp_cpu.r[28] = 0x08DDDA30;           /* gp, from the module info */
     psp_cpu.r[29] = 0x09FFF000;
     psp_cpu.r[31] = 0;
     fprintf(stderr, "start module_start 0x08806480, end of image 0x%08X\n", end);
+    /* DSW_UNSLZ=berkas: bongkar entri SLZ (offset 0x60 pada .rif) memakai dekompresor game
+     * sendiri (0x08AD36F8), hasilnya ke <berkas>.bin. */
+    if (getenv("DSW_UNSLZ")) {
+        const char *in = getenv("DSW_UNSLZ");
+        FILE *r = fopen(in, "rb"); if (!r) return 1;
+        static unsigned char z[4u << 20]; const size_t zn = fread(z, 1, sizeof z, r); fclose(r);
+        uint32_t dsize; memcpy(&dsize, z + 0x60 + 12, 4);
+        if (zn < 0x80 || memcmp(z + 0x60, "SLZ", 3) || dsize > (4u << 20)) return 2;
+        psp_mem_write_block(0x09000000, z + 0x60, (uint32_t)(zn - 0x60));
+        psp_cpu.r[4] = 0x09000000; psp_cpu.r[5] = 0x09800000;
+        psp_dispatch(0x08AD36F8);
+        static unsigned char d[4u << 20]; psp_mem_read_block(d, 0x09800000, dsize);
+        char out[512]; snprintf(out, sizeof out, "%s.bin", in);
+        FILE *w = fopen(out, "wb"); if (!w) return 1;
+        fwrite(d, 1, dsize, w); fclose(w);
+        fprintf(stderr, "%s: ret=%u size=%u head=%02X%02X%02X%02X\n", in, psp_cpu.r[2], dsize, d[0], d[1], d[2], d[3]);
+        return 0;
+    }
     if (getenv("DSW_DUMP")) { g_dump_after = atol(getenv("DSW_DUMP")); psp_set_vblank_hook(on_vblank); }
     psp_dispatch(0x08806480);
     psp_threadman_run();

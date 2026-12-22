@@ -570,6 +570,26 @@ void psp_threadman_dump(FILE *out) {
 
 /* ---- threads ------------------------------------------------------------- */
 
+static void hle_ReferThreadStatus(void) {
+    const uint32_t id = psp_arg(0), out = psp_arg(1);
+    psp_thread *t = id ? find_thread(id) : g_current;
+    if (!t) { psp_ret(0x80020198u); return; }        /* UNKNOWN_THID */
+    uint32_t v[26] = {0};                             /* SceKernelThreadInfo, 104 byte */
+    static const uint32_t ST[] = { 16, 2, 1, 4 };     /* dormant, ready, running, waiting */
+    v[0] = sizeof v;
+    memcpy(&v[1], t->name, 31);
+    v[9]  = t->attr;            v[10] = ST[t->state];
+    v[11] = t->entry;           v[12] = t->stack_base;
+    v[13] = t->stack_size;      v[14] = psp_cpu.r[28];
+    v[15] = t->priority;        v[16] = t->priority;
+    v[18] = t->wait_id;         v[19] = (uint32_t)t->wakeups;
+    v[20] = t->exit_status;
+    uint32_t n = psp_read32(out);
+    if (!n || n > sizeof v) n = sizeof v;
+    for (uint32_t i = 4; i + 4 <= n; i += 4) psp_write32(out + i, v[i / 4]);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+
 static void hle_CreateThread(void) {
     psp_thread *t = NULL;
     for (int i = 0; i < MAX_THREADS; i++) if (!g_thread[i].used) { t = &g_thread[i]; break; }
@@ -1227,6 +1247,7 @@ static void hle_GetSystemTimeWide(void) {
 }
 
 void psp_threadman_register(void) {
+    psp_hle_register(0x17C1684E, "ThreadManForUser", "sceKernelReferThreadStatus", hle_ReferThreadStatus);
     psp_hle_register(0xB7D098C6, "ThreadManForUser", "sceKernelCreateMutex", hle_CreateMutex);
     psp_hle_register(0xF8170FBE, "ThreadManForUser", "sceKernelDeleteMutex", hle_DeleteMutex);
     psp_hle_register(0xB011B11F, "ThreadManForUser", "sceKernelLockMutex", hle_LockMutex);

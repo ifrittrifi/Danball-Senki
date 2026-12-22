@@ -1605,8 +1605,11 @@ int a_emit(const a_analysis *an, const emit_opts *o) {
      * through the dispatch table, so they must be in it. */
     for (int i = 0; i < an->nimports; i++)
         fprintf(f, "    { 0x%08Xu, psp_import_%08X },\n", an->imports[i], an->imports[i]);
-    for (int i = 0; i < an->nfuncs; i++)
-        fprintf(f, "    { 0x%08Xu, psp_func_%08X },\n", an->funcs[i].addr, an->funcs[i].addr);
+    for (int i = 0; i < an->nfuncs; i++) {
+        int stub = 0;   /* already listed above as an import thunk */
+        for (int k = 0; k < an->nimports && !stub; k++) stub = an->imports[k] == an->funcs[i].addr;
+        if (!stub) fprintf(f, "    { 0x%08Xu, psp_func_%08X },\n", an->funcs[i].addr, an->funcs[i].addr);
+    }
     fprintf(f, "    { 0, 0 }\n};\n\n"
                "/* Interior labels: registered last and without overwriting, so a real\n"
                " * function entry always wins a collision. */\n"

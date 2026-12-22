@@ -818,7 +818,7 @@ static int cmd_emit(const char *path, const char *outdir, const char *prefix) {
         an.imports[an.nimports++] = imp[i].addr;
     }
 
-    emit_opts o;
+    emit_opts o = {0};
     o.overlay = 0;
     o.outdir = outdir;
     o.prefix = prefix ? prefix : "recomp";
@@ -954,13 +954,13 @@ static int cmd_emit_ovl(const char *path, const char *base_s, const char *code_s
             added++;
         }
         ngap += added;
-        if (!added) break;
+        if (!added || pass == 7) break;     /* hasil terakhir dipakai a_emit */
         a_analysis_free(&an);
     }
     free(seeds);
     if (rc != 0) { fprintf(stderr, "discovery failed\n"); psp_blob_free(&b); return 1; }
 
-    emit_opts o;
+    emit_opts o = {0};
     o.outdir = outdir;
     o.prefix = prefix;
     o.module = path;

@@ -388,6 +388,22 @@ static int resolve_jump_table(a_analysis *an, uint32_t site, u32list *out) {
      * the other is the index. */
     uint32_t table = 0;
     int found = 0;
+    /* Displacement form, no addiu: lui at,%hi; addu at,at,idx; lw at,%lo(at).
+     * Tried first: otherwise an `addiu` on the index register can be mistaken
+     * for the low half of a table address. */
+    for (int k = 0; k < 2 && !found; k++) {
+        for (int i = 1; i <= JT_WINDOW && !found; i++) {
+            uint32_t a = lw_addr - (uint32_t)i * 4;
+            if (!a_in_range(an, a)) break;
+            a_insn li;
+            a_decode(fetch(an, a), a, &li);
+            if (li.op == A_ADDIU && li.rt == cand[k]) break;
+            if (li.op == A_LUI && li.rt == cand[k]) {
+                table = ((uint32_t)li.imm << 16) + (uint32_t)lw.imm;
+                found = 1;
+            }
+        }
+    }
     for (int k = 0; k < 2 && !found; k++) {
         uint8_t reg = cand[k];
         for (int i = 1; i <= JT_WINDOW && !found; i++) {

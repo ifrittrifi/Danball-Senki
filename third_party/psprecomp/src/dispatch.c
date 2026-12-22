@@ -57,7 +57,15 @@ void psp_register(uint32_t addr, psp_fn_t fn) {
     uint32_t m = g_cap - 1;
     uint32_t j = hash_addr(addr) & m;
     while (g_table[j].used) {
-        if (g_table[j].addr == addr) { g_table[j].fn = fn; return; }  /* replace */
+        if (g_table[j].addr == addr) {
+            /* First registration wins (until unregistered). The generated table
+             * lists firmware import thunks first; a stub that was also found
+             * through a data pointer is emitted again as an empty function
+             * (jr ra), and replacing the thunk with it would silently drop
+             * every indirect call to that firmware function. */
+            if (!g_table[j].fn) g_table[j].fn = fn;
+            return;
+        }
         j = (j + 1) & m;
     }
     g_table[j].addr = addr;

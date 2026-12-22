@@ -6,16 +6,16 @@ include(${MESABO2_ROOT}/cmake/MesaBO2Switch.cmake)
 
 get_filename_component(ROOT ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 set(P ${ROOT}/third_party/psprecomp)
-file(GLOB GENERATED ${ROOT}/generated/*.c)
+file(GLOB GENERATED ${ROOT}/generated/*.c ${ROOT}/generated/ovl/*.c)
 
 add_executable(Danball-Senki
     main.c vk_present.c
-    ${P}/src/cpu.c ${P}/src/mem.c ${P}/src/dispatch.c ${P}/src/ctors.c ${P}/src/render.c ${P}/src/vfpu.c
+    ${P}/src/cpu.c ${P}/src/mem.c ${P}/src/dispatch.c ${P}/src/ovl.c ${P}/src/ctors.c ${P}/src/render.c ${P}/src/vfpu.c
     ${P}/src/hle/hle.c ${P}/src/hle/sysmem.c ${P}/src/hle/threadman.c ${P}/src/hle/display.c
     ${P}/src/hle/ge.c ${P}/src/hle/sascore.c ${P}/src/hle/iofilemgr.c ${P}/src/hle/misc.c
     ${GENERATED})
 set_target_properties(Danball-Senki PROPERTIES C_STANDARD 11 C_EXTENSIONS ON LINKER_LANGUAGE CXX)
-target_include_directories(Danball-Senki PRIVATE ${P}/include ${ROOT}/generated)
+target_include_directories(Danball-Senki PRIVATE ${P}/include ${ROOT}/generated ${ROOT}/generated/ovl)
 target_compile_definitions(Danball-Senki PRIVATE __SWITCH__ _GNU_SOURCE PSP_MEM_FAST)
 # -foptimize-sibling-calls: lompatan antar fungsi hasil terjemahan tidak boleh menumpuk stack.
 target_compile_options(Danball-Senki PRIVATE -O1 -g0 -w -ffp-contract=off -fno-strict-aliasing -fwrapv

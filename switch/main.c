@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "vk_present.h"
+#include <psprecomp/overlay.h>
 
 #define DIR "sdmc:/switch/Danball-Senki/"
 
@@ -73,6 +74,8 @@ void psp_unimplemented(uint32_t addr, const char *what) {
     exit(3);
 }
 
+static void unknown_call(uint32_t addr) { psp_unimplemented(addr, "panggilan ke alamat tak dikenal"); }
+
 static int load_elf(const char *path, uint32_t *end) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
@@ -115,6 +118,7 @@ int main(void) {
         psp_sysmem_set_range((end + 0xFF) & ~0xFFu, 0);
         psp_cpu_reset();
         psp_recomp_register();
+        psp_ovl_init(unknown_call);
         psp_cpu.r[26] = 0x087F0000;
         psp_cpu.r[27] = 0x087F1000;
         psp_cpu.r[28] = 0x08DDDA30;   /* gp, dari module info */
