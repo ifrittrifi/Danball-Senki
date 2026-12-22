@@ -42,6 +42,23 @@ typedef struct {
     void (*draw)(const psp_draw_state *st, int prim, const psp_vertex *v, int count);
 } psp_render_backend;
 
+/* The decoded texture of the current state, RGBA8, for a GPU backend. `gen`
+ * changes whenever the pixels of cache slot `slot` (0..255) change. */
+typedef struct {
+    const uint32_t *px;
+    int      w, h;
+    uint32_t slot;
+    uint64_t gen;
+} psp_texture_info;
+int  psp_render_texture(const psp_draw_state *st, psp_texture_info *out);
+/* Install a backend that lives outside render.c. */
+void psp_render_set_backend(const psp_render_backend *b);
+/* Called by the GE before a block transfer reads `len` bytes at `addr`, and
+ * after it wrote them, so a GPU backend can keep guest VRAM and its images in
+ * step. NULL when drawing in software. */
+extern void (*psp_render_before_read)(uint32_t addr, uint32_t len);
+extern void (*psp_render_after_write)(uint32_t addr, uint32_t len);
+
 /* Select a backend by name ("software", "null"). -1 if unknown. */
 int psp_render_select(const char *name);
 /* The active backend. Never NULL. */

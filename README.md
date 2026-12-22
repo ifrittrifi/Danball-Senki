@@ -63,11 +63,14 @@ game dimuat dari situ.
 
 ```
 resolusi=2
+gpu=1
 boost=1
 ```
 
 Angkanya kelipatan resolusi asli PSP: `1` = 480x272, `2` = 960x544 (bawaan), `3` = 1440x816, `4` = 1920x1088. Makin besar makin berat.
 
-`boost=1` (bawaan) menaikkan CPU Switch ke 1,78 GHz selama game berjalan. Game jadi lebih ringan, baterai lebih boros. `boost=0` mematikannya.
+`gpu=1` (bawaan): semua piksel digambar GPU lewat Vulkan; CPU mengurus logika game, posisi titik, dan membaca tekstur. `gpu=0` kembali ke penggambar CPU bila grafisnya bermasalah.
+
+`boost` hanya berlaku bila `gpu=0`: menaikkan CPU ke 1,78 GHz (sistem menurunkan clock GPU sebagai gantinya).
 
 L + R + Minus menyimpan `dump.bin` (isi memori PSP, untuk mencari bug gambar). Berisi data game, jangan dibagikan ke umum.

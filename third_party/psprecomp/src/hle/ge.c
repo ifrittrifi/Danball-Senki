@@ -135,10 +135,14 @@ static void block_transfer(uint32_t kick) {
     uint32_t dx = r[0xEC] & 1023, dy = (r[0xEC] >> 10) & 1023;
     uint32_t w = (r[0xEE] & 1023) + 1, h = ((r[0xEE] >> 10) & 1023) + 1;
     uint32_t bpp = (kick & 1) ? 4 : 2;
+    if (psp_render_before_read)
+        psp_render_before_read(src + (sy * sw + sx) * bpp, ((h - 1) * sw + w) * bpp);
     for (uint32_t y = 0; y < h; y++) {
         uint32_t s = src + ((sy + y) * sw + sx) * bpp, d = dst + ((dy + y) * dw + dx) * bpp;
         for (uint32_t x = 0; x < w * bpp; x += 2) psp_write16(d + x, psp_read16(s + x));
     }
+    if (psp_render_after_write)
+        psp_render_after_write(dst + (dy * dw + dx) * bpp, ((h - 1) * dw + w) * bpp);
     g_st.serial++;
 }
 

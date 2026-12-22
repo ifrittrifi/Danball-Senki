@@ -71,7 +71,7 @@ static inline uint16_t to16(uint32_t c, int fmt) {
 typedef struct {
     uint32_t addr, bufw, fmt, swz, clutkey, serial;
     int      w, h;
-    uint64_t hash;
+    uint64_t hash, gen;
     uint32_t *px;
     size_t   cap;
     uint64_t used;
@@ -227,9 +227,22 @@ static const texture *get_texture(const psp_draw_state *st) {
         t->px = n; t->cap = need;
     }
     t->hash = hv; t->serial = st->serial; t->used = ++g_tick;
+    static uint64_t generation;
+    t->gen = ++generation;
     decode(st, t, src);
     return t;
 }
+
+int psp_render_texture(const psp_draw_state *st, psp_texture_info *out) {
+    const texture *t = get_texture(st);
+    if (!t) return 0;
+    out->px = t->px; out->w = t->w; out->h = t->h;
+    out->slot = (uint32_t)(t - g_tex); out->gen = t->gen;
+    return 1;
+}
+
+void (*psp_render_before_read)(uint32_t addr, uint32_t len);
+void (*psp_render_after_write)(uint32_t addr, uint32_t len);
 
 /* ---- per-draw state ------------------------------------------------------ */
 
@@ -1130,6 +1143,7 @@ const psp_render_backend psp_render_null = { "null", sw_init, sw_shutdown, null_
 static const psp_render_backend *g_backend = &psp_render_software;
 
 const psp_render_backend *psp_render_current(void) { return g_backend; }
+void psp_render_set_backend(const psp_render_backend *b) { if (b) g_backend = b; }
 
 int psp_render_select(const char *name) {
     static const psp_render_backend *const all[] = { &psp_render_software, &psp_render_null };

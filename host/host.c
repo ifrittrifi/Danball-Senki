@@ -17,8 +17,27 @@ uint32_t psp_display_framebuffer(void);
 uint32_t psp_display_stride(void);
 int      psp_display_format(void);
 
+#ifdef DSW_VULKAN
+#include <psprecomp/render_vk.h>
+int host_vk_start(int scale);
+static int g_vk;
+#endif
 /* DSW_SCALE=2: render at 2x and capture what the Switch would show. */
 static void capture(const char *path) {
+#ifdef DSW_VULKAN
+    if (g_vk) {
+        static uint32_t pix[1920 * 1088];
+        const int k = g_vk, w = 480 * k, h = 272 * k;
+        FILE *o = fopen(path, "wb");
+        if (!o) return;
+        if (psp_vk_read_display(pix, psp_display_framebuffer(), psp_display_stride(), psp_display_format())) {
+            fprintf(o, "P6\n%d %d\n255\n", w, h);
+            for (int i = 0; i < w * h; i++) fwrite(&pix[i], 1, 3, o);
+        }
+        fclose(o);
+        return;
+    }
+#endif
     if (psp_render_scale() == 1) { psp_display_capture(path); return; }
     static uint32_t img[1920 * 1088];
     const int w = 480 * psp_render_scale(), h = 272 * psp_render_scale();
@@ -34,6 +53,12 @@ static void capture(const char *path) {
 static long g_dump_after, g_vblanks;
 static void on_vblank(void) {
     ++g_vblanks;
+#ifdef DSW_VULKAN
+    if (g_vk) {                                /* what the presenter does */
+        VkImage im; int w, h;
+        psp_vk_display(psp_display_framebuffer(), psp_display_stride(), psp_display_format(), &im, &w, &h);
+    }
+#endif
     /* DSW_KEYS="vblank:mask,...": hold `mask` (hex) for 6 vblanks from `vblank`. */
     const char *k = getenv("DSW_KEYS");
     if (k) {
@@ -109,6 +134,13 @@ int main(int argc, char **argv) {
     psp_dispatch(0x08806480);
     if (getenv("DSW_SCALE")) psp_render_set_scale(atoi(getenv("DSW_SCALE")));
     if (!getenv("DSW_SERIAL")) rpool_start();
+#ifdef DSW_VULKAN
+    if (getenv("DSW_VK")) {
+        const int k = psp_render_scale();
+        if (host_vk_start(k)) { fprintf(stderr, "vulkan: gagal\n"); return 1; }
+        g_vk = k;
+    }
+#endif
     if (getenv("DSW_REALTIME")) psp_threadman_set_realtime(1);
     psp_threadman_run();
     fprintf(stderr, "stopped after %u dispatches\n", psp_dispatch_count());

@@ -1,8 +1,10 @@
-/* Framebuffer PSP (480x272, di VRAM tamu) -> buffer staging -> gambar RGBA8 -> blit ke swapchain. */
+/* Tampilan ke layar. Mode GPU: gambar hasil render_vk.c langsung di-blit ke swapchain.
+ * Mode CPU: framebuffer PSP (di VRAM tamu) -> buffer staging -> gambar RGBA8 -> blit. */
 #include "vk_present.h"
 
 #include <mesabo2/mesabo2.h>
 #include <psprecomp/render.h>
+#include <psprecomp/render_vk.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -37,8 +39,20 @@ static int allocate(const VkMemoryRequirements *r, VkMemoryPropertyFlags want, V
 }
 
 static int W = 480, H = 272;      /* ukuran gambar: 480x272 dikali resolusi */
+static int gpu_on;
+static VkPipelineCache cache;
+static int saved_pipes;
+#define CACHE_PATH "sdmc:/switch/Danball-Senki/pipeline.bin"
 
-int vkp_init(void) {
+int vkp_gpu(void) { return gpu_on; }
+
+static void save_cache(void) {
+    if (!gpu_on || !cache || psp_vk_pipelines() == saved_pipes) return;
+    saved_pipes = psp_vk_pipelines();
+    mesabo2_pipeline_cache_save(&ctx, cache, CACHE_PATH);
+}
+
+int vkp_init(int gpu) {
     W = 480 * psp_render_scale();
     H = 272 * psp_render_scale();
     mesabo2_prepare();
@@ -47,6 +61,9 @@ int vkp_init(void) {
     cfg.app_name = "Danball Senki W";
     cfg.vsync = 1;
     cfg.fps_counter = 1;
+    static VkPhysicalDeviceFeatures features;
+    features.dualSrcBlend = VK_TRUE;          /* faktor campur 2x alpha */
+    cfg.features = &features;
     int rc = mesabo2_init(&cfg, &ctx);
     if (rc) { fprintf(stderr, "vulkan: mesabo2_init gagal (%d)\n", rc); return -1; }
 
@@ -80,6 +97,13 @@ int vkp_init(void) {
         if (p_vkBindImageMemory(ctx.device, slot[i].image, slot[i].image_memory, 0) != VK_SUCCESS) return -1;
     }
     fprintf(stderr, "vulkan: %s, %ux%u\n", ctx.gpu_name, ctx.extent.width, ctx.extent.height);
+    if (gpu) {
+        cache = mesabo2_pipeline_cache_load(&ctx, CACHE_PATH);
+        const psp_vk_host host = { ctx.instance, ctx.physical_device, ctx.device, ctx.queue,
+                                   ctx.queue_family, ctx.gipa, 1, cache };
+        gpu_on = psp_vk_init(&host, psp_render_scale()) == 0;
+        if (!gpu_on) fprintf(stderr, "vulkan: penggambar GPU gagal, pakai CPU\n");
+    }
     return 0;
 }
 
@@ -94,7 +118,32 @@ static void image_layout(VkCommandBuffer cmd, VkImage image, VkImageLayout from,
                            0, 0, NULL, 0, NULL, 1, &b);
 }
 
+/* Mode GPU: gambar sudah ada di memori GPU, tinggal di-blit. */
+static void present_gpu(int stopped) {
+    VkImage image = VK_NULL_HANDLE;
+    int w = 0, h = 0;
+    const int ok = !stopped && psp_vk_display(psp_display_framebuffer(), psp_display_stride(),
+                                              psp_display_format(), &image, &w, &h);
+    MesaBo2Frame f;
+    if (mesabo2_begin_frame(&ctx, &f) != 0) return;
+    mesabo2_transition(&ctx, &f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (!ok) {
+        mesabo2_clear(&ctx, &f, stopped ? 0.35f : 0.0f, 0.0f, stopped ? 0.0f : 0.25f, 1.0f);
+    } else {
+        VkImageBlit blit = {
+            .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { w, h, 1 } },
+            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .dstOffsets = { { 0, 0, 0 }, { (int32_t)ctx.extent.width, (int32_t)ctx.extent.height, 1 } } };
+        p_vkCmdBlitImage(f.cmd, image, VK_IMAGE_LAYOUT_GENERAL, f.image,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+    }
+    mesabo2_end_frame(&ctx, &f);
+    static unsigned frames;
+    if (++frames % 600 == 0) save_cache();
+}
+
 void vkp_present(int stopped) {
+    if (gpu_on) { present_gpu(stopped); return; }
     MesaBo2Frame f;
     if (mesabo2_begin_frame(&ctx, &f) != 0) return;
     mesabo2_transition(&ctx, &f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -125,6 +174,11 @@ void vkp_present(int stopped) {
 void vkp_shutdown(void) {
     if (!ctx.device) return;
     if (p_vkDeviceWaitIdle) p_vkDeviceWaitIdle(ctx.device);
+    if (gpu_on) {
+        save_cache();
+        psp_vk_shutdown();
+        gpu_on = 0;
+    }
     for (int i = 0; i < MESABO2_FRAMES_IN_FLIGHT; i++) {
         if (slot[i].buffer) p_vkDestroyBuffer(ctx.device, slot[i].buffer, NULL);
         if (slot[i].buffer_memory) p_vkFreeMemory(ctx.device, slot[i].buffer_memory, NULL);
