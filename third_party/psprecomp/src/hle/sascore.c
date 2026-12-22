@@ -33,6 +33,7 @@ typedef struct {
     uint32_t vag_size;
     int      loop;
     int      pcm;           /* plain 16-bit mono (__sceSasSetVoicePCM), not VAG */
+    int      len;           /* samples in decoded[]: 28 for VAG, 1 for PCM */
     uint32_t pos;           /* byte offset of the current 16-byte block */
     int      sample_idx;    /* 0..27 within the block */
     int      hist1, hist2;  /* ADPCM history */
@@ -120,13 +121,16 @@ static int clamp16(int v) {
 /* Decode the 16-byte ADPCM block at the voice's current position into its
  * 28-sample buffer. Returns 0 when the voice has run off the end. */
 static int decode_block(sas_voice *v) {
-    if (v->pcm) {                        /* 28 samples of PCM, zero-padded at the end */
-        if (v->pos >= v->vag_size && !v->loop) return 0;
-        for (int i = 0; i < 28; i++) {
-            if (v->pos >= v->vag_size && v->loop) v->pos = v->loop_pos;
-            v->decoded[i] = v->pos < v->vag_size ? (int16_t)psp_read16(v->vag_addr + v->pos) : 0;
-            v->pos += 2;
-        }
+    if (v->pcm) {
+        /* One sample at a time, read when it is played. A game streams through
+         * a looping PCM voice and refills the half it has just heard: reading
+         * ahead fetches the other half before it is written (a click at every
+         * buffer). */
+        if (v->pos >= v->vag_size && v->loop) v->pos = v->loop_pos;
+        if (v->pos >= v->vag_size) return 0;
+        v->decoded[0] = (int16_t)psp_read16(v->vag_addr + v->pos);
+        v->pos += 2;
+        v->len = 1;
         v->decoded_valid = 1;
         return 1;
     }
@@ -170,6 +174,7 @@ static int decode_block(sas_voice *v) {
     }
 
     v->pos += 16;
+    v->len = 28;
     v->decoded_valid = 1;
     return 1;
 }
@@ -237,7 +242,7 @@ static void render(int32_t *mix_l, int32_t *mix_r, uint32_t samples) {
         if (!v->playing || v->paused || !v->vag_addr) continue;
 
         for (uint32_t i = 0; i < samples; i++) {
-            if (!v->decoded_valid || v->sample_idx >= 28) {
+            if (!v->decoded_valid || v->sample_idx >= v->len) {
                 v->sample_idx = 0;
                 if (!decode_block(v)) { voice_end(v); break; }
             }
@@ -263,7 +268,8 @@ static void render(int32_t *mix_l, int32_t *mix_r, uint32_t samples) {
                 v->frac -= 0x1000;
                 v->prev = v->decoded[v->sample_idx];
                 v->sample_idx++;
-                if (v->sample_idx >= 28) {
+                /* PCM fetches the next sample only once it is needed. */
+                if (v->sample_idx >= v->len && (!v->pcm || v->frac >= 0x1000)) {
                     v->sample_idx = 0;
                     if (!decode_block(v)) { voice_end(v); break; }
                 }

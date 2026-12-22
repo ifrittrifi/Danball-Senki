@@ -213,6 +213,22 @@ static void hle_ChRelease(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
+/* When each channel's queued audio runs out, in guest microseconds. */
+static uint64_t g_audio_until[AUDIO_CHANNELS + 1];
+
+/* Block for one buffer's play time (44.1 kHz), counted from the end of the
+ * previous one rather than from now, so the time spent producing it does not
+ * slow the stream below the rate the host consumes it. */
+static void audio_wait(int ch, uint32_t samples) {
+    const uint64_t dur = (uint64_t)samples * 1000000ull / 44100ull;
+    const uint64_t now = psp_time_usec();
+    uint64_t t = g_audio_until[ch];
+    if (t + 100000 < now || t > now + 200000) t = now;     /* (re)start the stream */
+    t += dur;
+    g_audio_until[ch] = t;
+    psp_thread_sleep_usec(t > now + 100 ? t - now : 100);
+}
+
 /* Output blocks on hardware until the previous buffer drains, which is what
  * paces a game's audio thread. With nothing consuming samples it returns
  * immediately -- the block count is what tells you audio is flowing. */
@@ -223,7 +239,7 @@ static void output_channel(uint32_t ch, uint32_t buf, int voll, int volr) {
         audio_submit((int)ch, buf, n, g_audio[ch].format == 0x10, voll, volr);
     /* PES6PORT: block for the buffer's play time (44.1 kHz) on the virtual
      * clock. Returning at once let the sound thread spin and starve its peers. */
-    psp_thread_sleep_usec((uint64_t)(n ? n : 256) * 1000000ull / 44100ull);
+    audio_wait(ch < AUDIO_CHANNELS ? (int)ch : AUDIO_CHANNELS, n ? n : 256);
     psp_ret(n);
 }
 /* (channel, volume, buffer) and (channel, left, right, buffer) */
@@ -246,7 +262,7 @@ static void hle_Output2Release(void) { psp_ret(0); }
 static void hle_Output2Blocking(void) {
     g_audio_blocks++;
     audio_submit(AUDIO_CHANNELS, psp_arg(1), g_output2_samples, 0, (int)psp_arg(0), (int)psp_arg(0));
-    psp_thread_sleep_usec((uint64_t)g_output2_samples * 1000000ull / 44100ull);
+    audio_wait(AUDIO_CHANNELS, g_output2_samples);
     psp_ret(g_output2_samples);
 }
 

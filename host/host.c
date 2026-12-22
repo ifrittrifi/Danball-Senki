@@ -44,6 +44,8 @@ static void on_vblank(void) {
     }
 }
 #include <psprecomp/overlay.h>
+#include "rpool.h"
+void psp_threadman_set_realtime(int on);
 static void unknown_call(uint32_t a) { psp_unimplemented(a, "panggilan ke alamat tak dikenal"); }
 int main(int argc, char **argv) {
     FILE *f = fopen(argv[1], "rb"); if (!f) return 1;
@@ -87,6 +89,8 @@ int main(int argc, char **argv) {
     }
     if (getenv("DSW_DUMP")) { g_dump_after = atol(getenv("DSW_DUMP")); psp_set_vblank_hook(on_vblank); }
     psp_dispatch(0x08806480);
+    if (!getenv("DSW_SERIAL")) rpool_start();
+    if (getenv("DSW_REALTIME")) psp_threadman_set_realtime(1);
     psp_threadman_run();
     fprintf(stderr, "stopped after %u dispatches\n", psp_dispatch_count());
     psp_hle_dump_recent(stderr);

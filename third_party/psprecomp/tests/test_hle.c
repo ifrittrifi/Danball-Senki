@@ -402,6 +402,23 @@ static void test_sas_grain_pcm(void) {
     CHECK(psp_read16(OUT + 1023 * 4) == 0, "the whole grain is rewritten");
 }
 
+/* Streaming through a looping PCM voice: the half not yet played is written
+ * after the previous grain was mixed, so nothing of it may be read early. */
+static void test_sas_pcm_stream(void) {
+    const uint32_t PCM = 0x08830000u, OUT = 0x08840000u;
+    psp_sas_reset();
+    call5(psp_nid("__sceSasInit"), 0, 256, 32, 0, 44100);
+    for (int i = 0; i < 512; i++) psp_write16(PCM + i * 2, i < 256 ? 1000 : 0);
+    psp_cpu.r[PSP_REG_T0] = 0;                                  /* loop from 0 */
+    call(psp_nid("__sceSasSetVoicePCM"), 0, 0, PCM, 512);
+    call(psp_nid("__sceSasSetKeyOn"), 0, 0, 0, 0);
+    call(psp_nid("__sceSasCore"), 0, OUT, 0, 0);
+    for (int i = 256; i < 512; i++) psp_write16(PCM + i * 2, 1000);
+    call(psp_nid("__sceSasCore"), 0, OUT, 0, 0);
+    const int16_t early = (int16_t)psp_read16(OUT + 8 * 4), late = (int16_t)psp_read16(OUT + 200 * 4);
+    CHECK(late != 0 && early == late, "the refilled half is what plays (%d, %d)", early, late);
+}
+
 static void test_sas_loop_mode_ends(void) {
     const uint32_t VAG = 0x08850000u, OUT = 0x08860000u;
     psp_sas_reset();
@@ -471,6 +488,7 @@ int main(void) {
     test_ge_infinite_list();
     test_sas_adpcm();
     test_sas_grain_pcm();
+    test_sas_pcm_stream();
     test_sas_loop_mode_ends();
     test_interp();
     test_display();

@@ -10,7 +10,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint64_t g_pixels;
+static _Thread_local uint64_t g_pixels;   /* per thread: the stats count the caller's */
+
+/* A host with spare cores installs a pool: run() calls job(ctx, band, n) once
+ * per band, concurrently, and returns when all are done. Each band owns its own
+ * rows, so every pixel still sees the primitives in order. */
+static int  g_bands = 1;
+static void (*g_run)(void (*job)(void *, int, int), void *ctx);
+void psp_render_set_pool(int bands, void (*run)(void (*)(void *, int, int), void *)) {
+    g_bands = run && bands > 1 ? bands : 1;
+    g_run = run;
+}
+#define BAND_ROWS 4
 uint64_t psp_render_pixels(void) { return g_pixels; }
 void     psp_render_reset_pixels(void) { g_pixels = 0; }
 
@@ -234,7 +245,12 @@ typedef struct {
     int clear, ccolor, calpha, cdepth;
     uint32_t pmask;
     int gouraud;
+    int band, nbands;            /* draw only the rows this band owns */
 } raster;
+
+static inline int mine(const raster *s, int y) {
+    return s->nbands <= 1 || (y / BAND_ROWS) % s->nbands == s->band;
+}
 
 static int setup(const psp_draw_state *st, raster *s) {
     const uint32_t *r = st->reg;
@@ -487,6 +503,7 @@ static void triangle(const raster *s, const psp_vertex *a, const psp_vertex *b, 
     int smooth = s->gouraud && (a->rgba != b->rgba || a->rgba != c->rgba);
 
     for (int y = miny; y <= maxy; y++) {
+        if (!mine(s, y)) { row[0] += dy[0]; row[1] += dy[1]; row[2] += dy[2]; continue; }
         int64_t e0 = row[0], e1 = row[1], e2 = row[2];
         int inside = 0;
         for (int x = minx; x <= maxx; x++) {
@@ -536,6 +553,7 @@ static void sprite(const raster *s, const psp_vertex *a, const psp_vertex *b) {
     if (x1 > s->x1 + 1) x1 = s->x1 + 1;
     if (y1 > s->y1 + 1) y1 = s->y1 + 1;
     for (int y = y0; y < y1; y++) {
+        if (!mine(s, y)) continue;
         float v = a->v + ((float)y + 0.5f - fy0) * dv;
         for (int x = x0; x < x1; x++)
             pixel(s, x, y, (int)b->z, a->u + ((float)x + 0.5f - fx0) * du, v, b->rgba, b->fog);
@@ -579,14 +597,49 @@ static void describe(const psp_draw_state *st, const raster *s, int prim, const 
 static int sw_init(int w, int h) { (void)w; (void)h; return 0; }
 static void sw_shutdown(void) { }
 
-static void sw_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int count) {
-    raster s;
-    if (!setup(st, &s)) return;
-    describe(st, &s, prim, v, count);
+static void draw_prims(const raster *s, int prim, const psp_vertex *v, int count) {
     if (prim == PSP_PRIM_SPRITES)
-        for (int i = 0; i + 1 < count; i += 2) sprite(&s, &v[i], &v[i + 1]);
+        for (int i = 0; i + 1 < count; i += 2) sprite(s, &v[i], &v[i + 1]);
     else
-        for (int i = 0; i + 2 < count; i += 3) triangle(&s, &v[i], &v[i + 1], &v[i + 2]);
+        for (int i = 0; i + 2 < count; i += 3) triangle(s, &v[i], &v[i + 1], &v[i + 2]);
+}
+
+typedef struct { raster s; int prim, count; const psp_vertex *v; } band_job;
+
+static void run_band(void *ctx, int band, int nbands) {
+    const band_job *j = (const band_job *)ctx;
+    raster s = j->s;
+    s.band = band; s.nbands = nbands;
+    draw_prims(&s, j->prim, j->v, j->count);
+}
+
+/* Rough pixel count of a draw: the bounding boxes of its primitives, clipped to
+ * the scissor. Waking the pool costs more than a few thousand pixels. */
+static int worth_splitting(const raster *s, int prim, const psp_vertex *v, int count) {
+    const int step = prim == PSP_PRIM_SPRITES ? 2 : 3;
+    float total = 0;
+    for (int i = 0; i + step - 1 < count; i += step) {
+        float lx = v[i].x, hx = v[i].x, ly = v[i].y, hy = v[i].y;
+        for (int k = 1; k < step; k++) {
+            lx = fminf(lx, v[i + k].x); hx = fmaxf(hx, v[i + k].x);
+            ly = fminf(ly, v[i + k].y); hy = fmaxf(hy, v[i + k].y);
+        }
+        lx = fmaxf(lx, (float)s->x0); hx = fminf(hx, (float)s->x1 + 1);
+        ly = fmaxf(ly, (float)s->y0); hy = fminf(hy, (float)s->y1 + 1);
+        if (hx > lx && hy > ly) total += (hx - lx) * (hy - ly);
+        if (total >= 6000) return 1;
+    }
+    return 0;
+}
+
+static void sw_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int count) {
+    band_job j;
+    if (!setup(st, &j.s)) return;
+    describe(st, &j.s, prim, v, count);
+    if (g_bands > 1 && worth_splitting(&j.s, prim, v, count)) {
+        j.prim = prim; j.v = v; j.count = count;
+        g_run(run_band, &j);
+    } else draw_prims(&j.s, prim, v, count);
 }
 
 const psp_render_backend psp_render_software = { "software", sw_init, sw_shutdown, sw_draw };

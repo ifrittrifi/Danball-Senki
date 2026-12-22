@@ -13,12 +13,14 @@
 #define FRAMES   1024
 #define BUFFERS  3
 #define BUFSIZE  0x1000           /* 1024 frame stereo 16-bit */
+#define PRIME    3072             /* cadangan ~64 ms sebelum mulai diputar */
 
 typedef struct {
     int16_t data[RING * 2];
     uint32_t rd, wr;
     int16_t prev[2];
     uint32_t phase;               /* 16.16 */
+    int primed, waited;           /* tahan dulu sampai cadangan cukup */
 } channel;
 
 static channel g_ch[CHANNELS];
@@ -62,6 +64,12 @@ static void mix(int16_t *out) {
     for (int i = 0; i < CHANNELS; i++) {
         channel *c = &g_ch[i];
         uint32_t n = c->wr - c->rd;
+        if (!c->primed) {
+            /* Kehabisan data lalu lanjut sepotong-sepotong = bunyi kresek. */
+            if (!n || (n < PRIME && ++c->waited < 5)) continue;
+            c->primed = 1;
+        }
+        if (n < FRAMES) { c->primed = 0; c->waited = 0; }
         if (n > FRAMES) n = FRAMES;
         for (uint32_t f = 0; f < n; f++) {
             uint32_t r = c->rd++ & (RING - 1);
@@ -87,7 +95,12 @@ static void run(void *arg) {
     while (g_run) {
         AudioOutBuffer *done = NULL;
         u32 n = 0;
-        if (R_SUCCEEDED(audoutWaitPlayFinish(&done, &n, 100000000ull)) && done && n) append(done);
+        if (R_FAILED(audoutWaitPlayFinish(&done, &n, 100000000ull))) continue;
+        while (done && n) {       /* bisa lebih dari satu buffer yang selesai */
+            append(done);
+            done = NULL; n = 0;
+            if (R_FAILED(audoutGetReleasedAudioOutBuffer(&done, &n))) break;
+        }
     }
 }
 

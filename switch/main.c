@@ -10,6 +10,7 @@
 
 #include "vk_present.h"
 #include "audio.h"
+#include "rpool.h"
 #include <psprecomp/overlay.h>
 
 #define DIR "sdmc:/switch/Danball-Senki/"
@@ -18,6 +19,7 @@ void psp_recomp_register(void);
 void psp_threadman_run(void);
 void psp_ctrl_set(uint32_t buttons, uint8_t ax, uint8_t ay);
 void psp_set_vblank_hook(void (*fn)(void));
+void psp_threadman_set_realtime(int on);
 
 static void wait_exit(const char *msg) {
     PadState pad;
@@ -140,7 +142,9 @@ int main(void) {
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         padInitializeDefault(&g_pad);
         psp_set_vblank_hook(on_vblank);
+        rpool_start();
         psp_dispatch(0x08806480);
+        psp_threadman_set_realtime(1);   /* jam game = jam nyata: suara tidak putus */
         psp_threadman_run();
         psp_hle_dump_recent(stderr);
         for (;;) frame(1);
