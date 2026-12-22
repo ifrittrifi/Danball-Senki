@@ -162,9 +162,8 @@ static void test_clipping(void) {
     CHECK(pixel(479, 271) == 0, "far corner untouched: 0x%08X", pixel(479, 271));
 }
 
-/* Transformed geometry is not implemented. It must be *counted*, not drawn at
- * the wrong place — wrong pixels are harder to diagnose than no pixels. */
-static void test_transformed_is_skipped(void) {
+/* With no matrices uploaded every vertex has w = 0 and must be clipped away. */
+static void test_no_matrix_draws_nothing(void) {
     psp_ge_reset();
     clear_fb();
     g_pc = 0;
@@ -178,8 +177,57 @@ static void test_transformed_is_skipped(void) {
     cmd(0x04, (6u << 16) | 2);
     end_list();
 
-    CHECK(psp_ge_pixels() == 0, "transformed geometry must not be drawn, got %llu px",
+    CHECK(psp_ge_pixels() == 0, "zero matrices must draw nothing, got %llu px",
           (unsigned long long)psp_ge_pixels());
+}
+
+static uint32_t fbits(float f) { uint32_t b; memcpy(&b, &f, 4); return b >> 8; }
+
+static void matrix(uint8_t num, const float *m, int n) {
+    cmd(num, 0);
+    for (int i = 0; i < n; i++) cmd((uint8_t)(num + 1), fbits(m[i]));
+}
+
+/* Float texcoords, 8888 colour, float position, transformed. */
+static void vertex3d(uint32_t a, float u, float v, uint32_t c, float x, float y, float z) {
+    psp_write_f32(a, u); psp_write_f32(a + 4, v); psp_write32(a + 8, c);
+    psp_write_f32(a + 12, x); psp_write_f32(a + 16, y); psp_write_f32(a + 20, z);
+}
+
+static void test_3d_depth_texture(void) {
+    static const float id34[12] = { 1,0,0, 0,1,0, 0,0,1, 0,0,0 };
+    static const float id44[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    const uint32_t tex = 0x08820000u, zbuf = 0x100000u;
+    psp_ge_reset();
+    clear_fb();
+    for (int i = 0; i < 4; i++) psp_write32(tex + (uint32_t)i * 4, 0xFF00FFFFu);  /* 2x2 yellow */
+    for (int i = 0; i < 512 * 272; i++) psp_write16(0x04000000u + zbuf + (uint32_t)i * 2, 0);
+    g_pc = 0;
+    cmd(0x10, (VERTS >> 8) & 0xFF0000);
+    cmd(0x9C, 0); cmd(0x9D, (0x04 << 16) | 480);
+    matrix(0x3A, id34, 12); matrix(0x3C, id34, 12); matrix(0x3E, id44, 16);
+    cmd(0x42, fbits(240.0f)); cmd(0x43, fbits(-136.0f)); cmd(0x44, fbits(1000.0f));
+    cmd(0x45, fbits(2048.0f)); cmd(0x46, fbits(2048.0f)); cmd(0x47, fbits(2000.0f));
+    cmd(0x4C, (2048 - 240) * 16); cmd(0x4D, (2048 - 136) * 16);
+    cmd(0x9E, zbuf); cmd(0x9F, 512);
+    cmd(0x23, 1); cmd(0xDE, 7);                  /* depth: greater or equal */
+    cmd(0x1E, 1); cmd(0xA0, tex & 0xFFFFFF); cmd(0xA8, ((tex >> 8) & 0x0F0000) | 2);
+    cmd(0xB8, 0x0101); cmd(0xC3, 3); cmd(0xC9, 3);          /* 2x2 8888, replace */
+    cmd(0x12, 3u | (7u << 2) | (3u << 7));
+    cmd(0x01, VERTS & 0xFFFFFF);
+    vertex3d(VERTS, 0, 0, ~0u, -0.5f, -0.5f, 0.5f);
+    vertex3d(VERTS + 24, 1, 0, ~0u, 0.5f, -0.5f, 0.5f);
+    vertex3d(VERTS + 48, 0, 1, ~0u, 0.0f, 0.5f, 0.5f);
+    cmd(0x04, (3u << 16) | 3);
+    /* A farther, untextured triangle must lose the depth test. */
+    cmd(0x1E, 0);
+    vertex3d(VERTS + 72, 0, 0, 0xFF0000FFu, -0.5f, -0.5f, -0.5f);
+    vertex3d(VERTS + 96, 1, 0, 0xFF0000FFu, 0.5f, -0.5f, -0.5f);
+    vertex3d(VERTS + 120, 0, 1, 0xFF0000FFu, 0.0f, 0.5f, -0.5f);
+    cmd(0x04, (3u << 16) | 3);
+    end_list();
+    CHECK(pixel(240, 140) == 0xFF00FFFFu, "textured 3D triangle: 0x%08X", pixel(240, 140));
+    CHECK(pixel(10, 10) == 0, "outside stays clear: 0x%08X", pixel(10, 10));
 }
 
 static void test_triangle_strip(void) {
@@ -243,7 +291,8 @@ int main(void) {
     test_triangle();
     test_winding();
     test_clipping();
-    test_transformed_is_skipped();
+    test_no_matrix_draws_nothing();
+    test_3d_depth_texture();
     test_triangle_strip();
     test_backend_selection();
 

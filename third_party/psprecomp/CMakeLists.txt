@@ -36,7 +36,7 @@ add_library(psprecomp STATIC
     src/mem.c
     src/dispatch.c src/ovl.c
     src/ctors.c
-    src/render.c
+    src/render.c src/ge_xform.c
     src/vfpu.c
     src/hle/hle.c
     src/hle/sysmem.c
@@ -61,4 +61,8 @@ add_subdirectory(tools/allegrexrecomp)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+if(NOT MSVC)
+    set_source_files_properties(src/render.c src/ge_xform.c PROPERTIES COMPILE_OPTIONS -O3)
 endif()

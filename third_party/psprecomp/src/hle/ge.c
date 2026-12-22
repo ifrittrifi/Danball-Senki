@@ -10,22 +10,13 @@
  * recompiled like anything else. Only list *execution* is emulated, and that is
  * this file.
  *
- * ## What this does and does not do
- *
- * It walks the list, follows control flow (JUMP/CALL/RET/END/FINISH), and
- * tracks the state commands that matter — framebuffer, vertex format,
- * primitive counts. It does **not rasterize**. No triangles are drawn.
- *
- * That is deliberately the useful half to build first. During bring-up the
- * question is not "does it look right" but "is the game drawing anything at
- * all, and what?" — and a command-stream summary answers that, while a
- * half-working rasterizer answers it misleadingly. psp_ge_dump_stats() reports
- * what the game asked for; making those triangles appear is a separate phase
- * with its own correctness problem.
+ * Vertices go through ge_xform.c and pixels through src/render.c. Every
+ * command's argument is kept in reg[], which is what those two read.
  */
 
 #include "psprecomp/hle.h"
 #include "psprecomp/render.h"
+#include "../ge_xform.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -67,7 +58,7 @@ typedef struct {
     uint32_t list;      /* current read pointer */
     uint32_t stall;     /* stop before this address; 0 means "no stall" */
     uint32_t base;      /* GE_BASE: high bits for addresses */
-    uint32_t origin;
+    uint32_t offset;    /* GE_OFFSET_ADDR / GE_ORIGIN_ADDR */
     int      used;
     int      done;
     int cbid, after_signal;
@@ -76,15 +67,13 @@ typedef struct {
 static ge_queue g_queue[MAX_QUEUES];
 static uint32_t g_next_id;
 
-static uint64_t g_unsupported;     /* vertices in a format we do not read */
+static ge_state g_st;
 
 /* Tracked state, and the counters that make the report worth reading. */
 static struct {
-    uint32_t fbp, fbw, vtype, vaddr;
     uint64_t commands;
     uint64_t prims[8];
     uint64_t vertices;
-    uint64_t unknown;
     uint64_t lists;
     uint64_t finishes;
 } g_ge;
@@ -97,7 +86,12 @@ void psp_ge_reset(void) {
     memset(g_queue, 0, sizeof g_queue);
     memset(&g_ge, 0, sizeof g_ge);
     psp_render_reset_pixels();
-    g_unsupported = 0;
+    memset(&g_st, 0, sizeof g_st);
+    g_st.reg[0xD2] = 3;                 /* 8888 until the list says otherwise */
+    g_st.reg[0x55] = 0xFFFFFF; g_st.reg[0x56] = 0xFFFFFF;
+    g_st.reg[0x58] = 0xFF;     g_st.reg[0x5D] = 0xFF;
+    g_st.reg[0x48] = g_st.reg[0x49] = 0x3F8000;            /* 1.0f */
+    g_st.serial = 1;
     g_next_id = 0x00080000u;
 }
 
@@ -109,147 +103,46 @@ void psp_ge_dump_stats(FILE *out) {
             (unsigned long long)g_ge.commands,
             (unsigned long long)g_ge.finishes);
     fprintf(out, "    framebuffer 0x%08X stride %u, vertex type 0x%06X\n",
-            g_ge.fbp, g_ge.fbw, g_ge.vtype);
+            g_st.reg[0x9C], g_st.reg[0x9D] & 0x7FF, g_st.reg[0x12]);
     fprintf(out, "    vertices submitted: %llu\n", (unsigned long long)g_ge.vertices);
     for (int i = 0; i < 8; i++)
         if (g_ge.prims[i])
             fprintf(out, "    %-15s %llu\n", PRIM_NAME[i], (unsigned long long)g_ge.prims[i]);
-    if (g_ge.unknown)
-        fprintf(out, "    %llu commands not individually decoded\n",
-                (unsigned long long)g_ge.unknown);
     fprintf(out, "    pixels written: %llu\n", (unsigned long long)psp_render_pixels());
-    if (g_unsupported)
-        fprintf(out, "    %llu vertices in an unsupported format (transformed, or no position)\n",
-                (unsigned long long)g_unsupported);
+    if (g_st.unsupported)
+        fprintf(out, "    %llu vertices in an unsupported format\n",
+                (unsigned long long)g_st.unsupported);
 }
 
 uint64_t psp_ge_command_count(void) { return g_ge.commands; }
 uint64_t psp_ge_vertex_count(void)  { return g_ge.vertices; }
 
-/* ---- rasterizer ----------------------------------------------------------
- *
- * Enough of the GE to put pixels in the framebuffer. Deliberately narrow:
- *
- *  - "through" mode only (VTYPE bit 23), where vertex coordinates are already
- *    in screen space. That is what 2D games and every UI layer use. Transformed
- *    geometry needs the matrix pipeline and is not attempted here -- drawing it
- *    with the wrong transform would look like a rendering bug rather than a
- *    missing feature.
- *  - Position as 16-bit or float; colour as 8888 or none.
- *  - Flat/interpolated colour, no texturing, no depth, no blending.
- *
- * The point is to close the loop from display list to visible pixels so the
- * rest can be measured against something. Everything omitted is omitted
- * loudly: unsupported vertex formats are counted, not guessed at.
- */
-
-/* VTYPE field extraction. */
-#define VT_TEX(v)     ((v) & 3)
-#define VT_COLOR(v)   (((v) >> 2) & 7)
-#define VT_NORMAL(v)  (((v) >> 5) & 3)
-#define VT_POS(v)     (((v) >> 7) & 3)
-#define VT_WEIGHT(v)  (((v) >> 9) & 3)
-#define VT_INDEX(v)   (((v) >> 11) & 3)
-#define VT_THROUGH(v) (((v) >> 23) & 1)
-
-
 uint64_t psp_ge_pixels(void) { return psp_render_pixels(); }
 
-/* Size of one vertex in bytes, and the offsets within it. Components appear in
- * a fixed order (weights, texture, colour, normal, position) and each is
- * aligned to its own size, which is what makes the stride awkward enough to be
- * worth computing rather than assuming. */
-static int vertex_layout(uint32_t vtype, int *col_off, int *pos_off) {
-    static const int tex_sz[4]   = { 0, 1, 2, 4 };
-    static const int col_sz[8]   = { 0, 0, 0, 0, 2, 2, 2, 4 };
-    static const int norm_sz[4]  = { 0, 1, 2, 4 };
-    static const int pos_sz[4]   = { 0, 1, 2, 4 };
-
-    int off = 0, align = 1;
-    int t = tex_sz[VT_TEX(vtype)] * 2;
-    int c = col_sz[VT_COLOR(vtype)];
-    int n = norm_sz[VT_NORMAL(vtype)] * 3;
-    int p = pos_sz[VT_POS(vtype)] * 3;
-
-    if (VT_WEIGHT(vtype)) return 0;          /* skinning: not handled */
-
-    int ts = tex_sz[VT_TEX(vtype)];
-    if (ts) { off = (off + ts - 1) & ~(ts - 1); off += t; if (ts > align) align = ts; }
-    int cs = col_sz[VT_COLOR(vtype)];
-    if (cs) { off = (off + cs - 1) & ~(cs - 1); *col_off = off; off += c; if (cs > align) align = cs; }
-    else *col_off = -1;
-    int ns = norm_sz[VT_NORMAL(vtype)];
-    if (ns) { off = (off + ns - 1) & ~(ns - 1); off += n; if (ns > align) align = ns; }
-    int ps = pos_sz[VT_POS(vtype)];
-    if (!ps) return 0;                        /* no position: nothing to draw */
-    off = (off + ps - 1) & ~(ps - 1); *pos_off = off; off += p;
-    if (ps > align) align = ps;
-
-    return (off + align - 1) & ~(align - 1);  /* stride */
+/* Copy a rectangle between two buffers (sceGuCopyImage). */
+static void block_transfer(uint32_t kick) {
+    const uint32_t *r = g_st.reg;
+    uint32_t src = (r[0xB2] & 0xFFFFF0) | ((r[0xB3] & 0xFF0000) << 8), sw = r[0xB3] & 0x7F8;
+    uint32_t dst = (r[0xB4] & 0xFFFFF0) | ((r[0xB5] & 0xFF0000) << 8), dw = r[0xB5] & 0x7F8;
+    uint32_t sx = r[0xEB] & 1023, sy = (r[0xEB] >> 10) & 1023;
+    uint32_t dx = r[0xEC] & 1023, dy = (r[0xEC] >> 10) & 1023;
+    uint32_t w = (r[0xEE] & 1023) + 1, h = ((r[0xEE] >> 10) & 1023) + 1;
+    uint32_t bpp = (kick & 1) ? 4 : 2;
+    for (uint32_t y = 0; y < h; y++) {
+        uint32_t s = src + ((sy + y) * sw + sx) * bpp, d = dst + ((dy + y) * dw + dx) * bpp;
+        for (uint32_t x = 0; x < w * bpp; x += 2) psp_write16(d + x, psp_read16(s + x));
+    }
+    g_st.serial++;
 }
 
-static int read_vertex(uint32_t addr, uint32_t vtype, int col_off, int pos_off,
-                       psp_vertex *out) {
-    out->rgba = 0xFFFFFFFFu;
-    if (col_off >= 0 && VT_COLOR(vtype) == 7)
-        out->rgba = psp_read32(addr + (uint32_t)col_off);
-
-    switch (VT_POS(vtype)) {
-    case 2:   /* 16-bit */
-        out->x = (int16_t)psp_read16(addr + (uint32_t)pos_off);
-        out->y = (int16_t)psp_read16(addr + (uint32_t)pos_off + 2);
-        return 1;
-    case 3: { /* float */
-        out->x = (int)psp_read_f32(addr + (uint32_t)pos_off);
-        out->y = (int)psp_read_f32(addr + (uint32_t)pos_off + 4);
-        return 1;
-    }
-    default:
-        return 0;
-    }
+static uint32_t ge_addr(const ge_queue *q, uint32_t arg) {
+    return ((q->base | arg) + q->offset) & 0x0FFFFFFF;
 }
 
-
-static void draw_prim(uint32_t type, uint32_t count) {
-    if (!VT_THROUGH(g_ge.vtype)) { g_unsupported += count; return; }
-    if (!g_ge.vaddr) { g_unsupported += count; return; }
-
-    int col_off = -1, pos_off = 0;
-    int stride = vertex_layout(g_ge.vtype, &col_off, &pos_off);
-    if (!stride) { g_unsupported += count; return; }
-
-    /* Decode the whole batch, then hand it to the backend in one call.
-     *
-     * Format decoding stays here rather than in each backend: the stride
-     * arithmetic and component alignment are fiddly, and duplicating them per
-     * backend means every backend is wrong in its own way. Wrong once,
-     * centrally, is at least diagnosable. */
-    enum { BATCH = 256 };
-    psp_vertex v[BATCH];
-    const psp_render_backend *be = psp_render_current();
-
-    uint32_t done = 0;
-    while (done < count) {
-        uint32_t n = count - done;
-        if (n > BATCH) n = BATCH;
-
-        /* Strips are order-dependent, so a batch boundary must overlap by two
-         * vertices or the triangle spanning it is lost. */
-        uint32_t decoded = 0;
-        for (; decoded < n; decoded++) {
-            if (!read_vertex(g_ge.vaddr + (done + decoded) * (uint32_t)stride,
-                             g_ge.vtype, col_off, pos_off, &v[decoded]))
-                break;
-        }
-        if (!decoded) break;
-
-        be->draw((int)type, v, (int)decoded);
-
-        if (type == 4 && decoded == BATCH && done + decoded < count)
-            done += decoded - 2;     /* strip overlap */
-        else
-            done += decoded;
-    }
+static void matrix_data(float *m, int size, int num_reg, uint32_t arg) {
+    uint32_t i = g_st.reg[num_reg] & 0x7F;
+    if (i < (uint32_t)size) { uint32_t b = arg << 8; memcpy(&m[i], &b, 4); }
+    g_st.reg[num_reg] = i + 1;
 }
 
 /* Walk a list until END/FINISH, the stall address, or a step budget.
@@ -272,6 +165,7 @@ static void run_list(ge_queue *q) {
     uint64_t budget = 1u << 22;
 
     g_ge.lists++;
+    g_st.serial++;
 
     while (budget--) {
         /* 0x08.. (cached) dan 0x48.. (uncached) memori yang sama. */
@@ -282,6 +176,7 @@ static void run_list(ge_queue *q) {
         uint32_t arg  = word & 0x00FFFFFF;
         q->list += 4;
         g_ge.commands++;
+        g_st.reg[cmd] = arg;
 
         switch (cmd) {
         case GE_NOP:
@@ -292,31 +187,28 @@ static void run_list(ge_queue *q) {
             uint32_t count = arg & 0xFFFF;
             g_ge.prims[type]++;
             g_ge.vertices += count;
-            draw_prim(type, count);
+            ge_draw_prim(&g_st, (int)type, (int)count);
             break;
         }
         case GE_BEZIER:
         case GE_SPLINE:
-            /* Patches expand to triangles on hardware; counted as their own
-             * thing rather than folded into the triangle count. */
+            /* Patches are not expanded yet. */
             g_ge.prims[3]++;
             break;
 
         case GE_JUMP:
-            q->list = (q->base | (arg & 0xFFFFFC));
+            q->list = ge_addr(q, arg & 0xFFFFFC);
             break;
         case GE_CALL:
             if (sp < GE_STACK) stack[sp++] = q->list;
-            q->list = (q->base | (arg & 0xFFFFFC));
+            q->list = ge_addr(q, arg & 0xFFFFFC);
             break;
         case GE_RET:
             if (sp > 0) q->list = stack[--sp];
             break;
         case GE_BJUMP:
-            /* Conditional on the bounding-box test, which needs geometry we do
-             * not process. Not taking it means we walk the enclosed commands
-             * rather than skipping them -- the conservative direction, since
-             * skipping would under-report what the game drew. */
+            /* Conditional on the bounding-box test; drawing the enclosed
+             * commands is the conservative choice. */
             break;
 
         case GE_END:
@@ -333,33 +225,34 @@ static void run_list(ge_queue *q) {
             q->after_signal = 1;
             break;
 
-        case GE_BASE:        q->base = (arg & 0xFF0000) << 8; break;
-        case GE_ORIGIN_ADDR: q->origin = q->list - 4; break;
-        case GE_OFFSET_ADDR: q->base = arg << 8; break;
+        case GE_BASE:        q->base = (arg & 0x0F0000) << 8; break;
+        case GE_ORIGIN_ADDR: q->offset = q->list - 4; break;
+        case GE_OFFSET_ADDR: q->offset = arg << 8; break;
+        case GE_VADDR:       g_st.vaddr = ge_addr(q, arg); break;
+        case GE_IADDR:       g_st.iaddr = ge_addr(q, arg); break;
 
-        case GE_VTYPE: g_ge.vtype = arg; break;
         case GE_FBP:
-            g_ge.fbp = (g_ge.fbp & 0xFF000000u) | arg;
-            psp_render_current()->set_target(g_ge.fbp, g_ge.fbw, 0);
-            break;
         case GE_FBW:
-            g_ge.fbw = arg & 0xFFFF;
-            g_ge.fbp = (g_ge.fbp & 0x00FFFFFFu) | ((arg & 0xFF0000) << 8);
-            psp_render_current()->set_target(g_ge.fbp, g_ge.fbw, 0);
+            g_st.serial++;              /* render-to-texture */
             break;
 
-        case GE_VADDR: g_ge.vaddr = (q->base | (arg & 0xFFFFFF)); break;
-        case GE_IADDR: break;
+        case 0x2B: matrix_data(g_st.bone, 96, 0x2A, arg); break;
+        case 0x3B: matrix_data(g_st.world, 12, 0x3A, arg); break;
+        case 0x3D: matrix_data(g_st.view, 12, 0x3C, arg); break;
+        case 0x3F: matrix_data(g_st.proj, 16, 0x3E, arg); break;
+        case 0x41: matrix_data(g_st.tgen, 12, 0x40, arg); break;
 
-        default:
-            /* A real state command we do not decode individually. Counted --
-             * and, for the first few, named. "240 commands not individually
-             * decoded" hides whether the game is configuring a draw or just
-             * poking state, which is the difference between a rendering bug
-             * and a game that has not asked to render yet. */
-            if (g_ge.unknown < 64)
-                fprintf(stderr, "  GE cmd 0x%02X arg 0x%06X\n", cmd, arg);
-            g_ge.unknown++;
+        case 0xC4: {                    /* load CLUT, 32 bytes per unit */
+            uint32_t src = (g_st.reg[0xB0] & 0xFFFFF0) | ((g_st.reg[0xB1] & 0x0F0000) << 8);
+            uint32_t n = (arg & 0x3F) * 32;
+            if (n > sizeof g_st.clut) n = sizeof g_st.clut;
+            for (uint32_t k = 0; src && k < n; k++) g_st.clut[k] = psp_read8(src + k);
+            break;
+        }
+        case 0xCB: case 0xCC: g_st.serial++; break;     /* texture flush/sync */
+        case 0xEA: block_transfer(arg); break;
+
+        default:                        /* plain state: already in reg[] */
             break;
         }
     }

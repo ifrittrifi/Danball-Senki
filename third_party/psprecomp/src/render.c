@@ -1,125 +1,564 @@
-/* psprecomp — render backend selection, and the two backends that need no
- * external dependencies. See docs/RENDERER.md.
- *
- * The software backend is not a fallback. It is the reference: every other
- * backend is correct exactly insofar as it agrees with this one on the same
- * display list, and `tests/test_raster.c` pins its behaviour using synthetic
- * lists with no game data and no GPU. A GPU backend that cannot be diffed
- * against something is a backend whose bugs are indistinguishable from the
- * game's.
- */
+/* psprecomp - software rasterizer: triangles and sprites with textures
+ * (all PSP formats, CLUT, swizzle, DXT), depth, alpha test, blending, fog and
+ * clear mode. Pixels go straight into guest VRAM. */
 
 #include "psprecomp/render.h"
 #include "psprecomp/mem.h"
 
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
-/* ---- shared target state ------------------------------------------------- */
-
-static uint32_t g_fb_addr, g_fb_stride;
 static uint64_t g_pixels;
-
 uint64_t psp_render_pixels(void) { return g_pixels; }
 void     psp_render_reset_pixels(void) { g_pixels = 0; }
 
-/* ---- software backend ---------------------------------------------------- */
+/* ---- guest memory ranges ------------------------------------------------- */
 
-static int sw_init(int w, int h) { (void)w; (void)h; return 0; }
-static void sw_shutdown(void) { }
-
-static void sw_target(uint32_t addr, uint32_t stride, int fmt) {
-    (void)fmt;
-    /* PES6PORT: the GE's FBP/FBW registers carry a VRAM-relative address
-     * (sceGuDrawBuffer takes an offset into EDRAM, e.g. 0x44000 for the second
-     * 512x272x16 buffer), so the hardware supplies the 0x04000000 base. Taken
-     * as absolute, every pixel landed in unmapped low memory. */
-    if (addr && addr < PSP_VRAM_BASE) addr = PSP_VRAM_BASE | (addr & (PSP_VRAM_SIZE - 1));
-    g_fb_addr = addr;
-    g_fb_stride = stride;
+/* Host pointer for [addr, addr+len), or NULL if it is not plain RAM/VRAM. */
+static uint8_t *range(uint32_t addr, uint32_t len) {
+    uint32_t a = addr & 0x1FFFFFFFu;
+    if (a >= PSP_VRAM_BASE && a < PSP_VRAM_BASE + 0x800000u) {
+        uint32_t off = a & (PSP_VRAM_SIZE - 1);
+        return off + len <= PSP_VRAM_SIZE ? (uint8_t *)psp_mem_ptr(PSP_VRAM_BASE + off, len) : NULL;
+    }
+    if (a >= 0x08000000u && a + len <= 0x0A000000u && a + len >= a) return (uint8_t *)psp_mem_ptr(a, len);
+    return NULL;
 }
 
-static void put_pixel(int x, int y, uint32_t rgba) {
-    if (!g_fb_addr || !g_fb_stride) return;
-    if (x < 0 || y < 0 || x >= 480 || y >= 272) return;
-    psp_write32(g_fb_addr + (uint32_t)(y * (int)g_fb_stride + x) * 4, rgba);
-    g_pixels++;
+/* ---- colours ------------------------------------------------------------- */
+
+static inline uint32_t rgba(int r, int g, int b, int a) {
+    return (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24);
+}
+#define CR(c) ((int)((c) & 255))
+#define CG(c) ((int)(((c) >> 8) & 255))
+#define CB(c) ((int)(((c) >> 16) & 255))
+#define CA(c) ((int)((c) >> 24))
+
+static inline uint32_t from16(uint32_t p, int fmt) {
+    if (fmt == 0) {
+        int r = p & 31, g = (p >> 5) & 63, b = (p >> 11) & 31;
+        return rgba((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2), 255);
+    }
+    if (fmt == 1) {
+        int r = p & 31, g = (p >> 5) & 31, b = (p >> 10) & 31;
+        return rgba((r << 3) | (r >> 2), (g << 3) | (g >> 2), (b << 3) | (b >> 2), (p & 0x8000) ? 255 : 0);
+    }
+    return rgba((p & 15) * 17, ((p >> 4) & 15) * 17, ((p >> 8) & 15) * 17, ((p >> 12) & 15) * 17);
 }
 
-/* Barycentric fill with integer edge functions, so a shared edge belongs to
- * exactly one triangle: adjacent geometry neither double-draws nor leaves
- * seams. Both windings are accepted — back-face culling is not implemented, and
- * rejecting one winding would silently drop half of any real model. */
-static void sw_tri(const psp_vertex *a, const psp_vertex *b, const psp_vertex *c) {
-    int minx = a->x < b->x ? (a->x < c->x ? a->x : c->x) : (b->x < c->x ? b->x : c->x);
-    int maxx = a->x > b->x ? (a->x > c->x ? a->x : c->x) : (b->x > c->x ? b->x : c->x);
-    int miny = a->y < b->y ? (a->y < c->y ? a->y : c->y) : (b->y < c->y ? b->y : c->y);
-    int maxy = a->y > b->y ? (a->y > c->y ? a->y : c->y) : (b->y > c->y ? b->y : c->y);
+static inline uint16_t to16(uint32_t c, int fmt) {
+    if (fmt == 0) return (uint16_t)((CR(c) >> 3) | ((CG(c) >> 2) << 5) | ((CB(c) >> 3) << 11));
+    if (fmt == 1) return (uint16_t)((CR(c) >> 3) | ((CG(c) >> 3) << 5) | ((CB(c) >> 3) << 10) | ((CA(c) >> 7) << 15));
+    return (uint16_t)((CR(c) >> 4) | ((CG(c) >> 4) << 4) | ((CB(c) >> 4) << 8) | ((CA(c) >> 4) << 12));
+}
 
-    if (minx < 0) minx = 0;
-    if (miny < 0) miny = 0;
-    if (maxx > 479) maxx = 479;
-    if (maxy > 271) maxy = 271;
+/* ---- textures ------------------------------------------------------------ */
 
-    const int area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
-    if (area == 0) return;
+typedef struct {
+    uint32_t addr, bufw, fmt, swz, clutkey, serial;
+    int      w, h;
+    uint64_t hash;
+    uint32_t *px;
+    size_t   cap;
+    uint64_t used;
+} texture;
 
-    for (int y = miny; y <= maxy; y++) {
-        for (int x = minx; x <= maxx; x++) {
-            int w0 = (b->x - a->x) * (y - a->y) - (b->y - a->y) * (x - a->x);
-            int w1 = (c->x - b->x) * (y - b->y) - (c->y - b->y) * (x - b->x);
-            int w2 = (a->x - c->x) * (y - c->y) - (a->y - c->y) * (x - c->x);
-            if ((w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0))
-                put_pixel(x, y, a->rgba);
+#define NTEX 256
+static texture g_tex[NTEX];
+static uint64_t g_tick;
+
+static uint64_t hash_bytes(const uint8_t *p, size_t n, uint64_t h) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t v; memcpy(&v, p + i, 8);
+        h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    }
+    for (; i < n; i++) h = (h ^ p[i]) * 0x100000001B3ull;
+    return h;
+}
+
+static const int BPP[11] = { 16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8 };
+
+static uint32_t clut_color(const psp_draw_state *st, uint32_t idx) {
+    uint32_t m = st->reg[0xC5];
+    int fmt = m & 3, shift = (m >> 2) & 31;
+    uint32_t mask = (m >> 8) & 255, base = ((m >> 16) & 31) << 4;
+    uint32_t i = ((idx >> shift) & mask) | base;
+    if (fmt == 3) { uint32_t c; memcpy(&c, st->clut + (i & 255) * 4, 4); return c; }
+    uint16_t c; memcpy(&c, st->clut + (i & 511) * 2, 2);
+    return from16(c, fmt);
+}
+
+static void dxt_block(const uint8_t *s, int fmt, uint32_t out[16]) {
+    uint16_t c0, c1;
+    memcpy(&c0, s + 4, 2); memcpy(&c1, s + 6, 2);
+    int r[4], g[4], b[4], a[4] = { 255, 255, 255, 255 };
+    r[0] = (c0 >> 11) << 3; g[0] = ((c0 >> 5) & 63) << 2; b[0] = (c0 & 31) << 3;
+    r[1] = (c1 >> 11) << 3; g[1] = ((c1 >> 5) & 63) << 2; b[1] = (c1 & 31) << 3;
+    if (fmt != 8 || c0 > c1) {
+        for (int k = 0; k < 2; k++) {
+            r[2 + k] = (r[k] * 2 + r[1 - k]) / 3;
+            g[2 + k] = (g[k] * 2 + g[1 - k]) / 3;
+            b[2 + k] = (b[k] * 2 + b[1 - k]) / 3;
+        }
+    } else {
+        r[2] = (r[0] + r[1]) / 2; g[2] = (g[0] + g[1]) / 2; b[2] = (b[0] + b[1]) / 2;
+        r[3] = g[3] = b[3] = a[3] = 0;
+    }
+    for (int i = 0; i < 16; i++) {
+        int k = (s[i >> 2] >> ((i & 3) * 2)) & 3;
+        out[i] = rgba(r[k], g[k], b[k], a[k]);
+    }
+    if (fmt == 9) {                                   /* DXT3: 4-bit alpha */
+        for (int i = 0; i < 16; i++) {
+            int al = (s[8 + (i >> 1)] >> ((i & 1) * 4)) & 15;
+            out[i] = (out[i] & 0xFFFFFF) | ((uint32_t)(al * 17) << 24);
+        }
+    } else if (fmt == 10) {                           /* DXT5 */
+        uint64_t bits = 0;
+        memcpy(&bits, s + 8, 6);
+        int al[8] = { s[14], s[15] };
+        if (al[0] > al[1]) for (int i = 1; i < 7; i++) al[i + 1] = ((7 - i) * al[0] + i * al[1]) / 7;
+        else {
+            for (int i = 1; i < 5; i++) al[i + 1] = ((5 - i) * al[0] + i * al[1]) / 5;
+            al[6] = 0; al[7] = 255;
+        }
+        for (int i = 0; i < 16; i++)
+            out[i] = (out[i] & 0xFFFFFF) | ((uint32_t)al[(bits >> (3 * i)) & 7] << 24);
+    }
+}
+
+static void decode(const psp_draw_state *st, texture *t, const uint8_t *src) {
+    int fmt = (int)t->fmt, w = t->w, h = t->h;
+    if (fmt >= 8) {
+        int bs = fmt == 8 ? 8 : 16, bw = (int)(t->bufw / 4);
+        for (int by = 0; by < (h + 3) / 4; by++)
+            for (int bx = 0; bx < (w + 3) / 4; bx++) {
+                uint32_t px[16];
+                dxt_block(src + (size_t)(by * bw + bx) * bs, fmt, px);
+                for (int y = 0; y < 4 && by * 4 + y < h; y++)
+                    for (int x = 0; x < 4 && bx * 4 + x < w; x++)
+                        t->px[(by * 4 + y) * w + bx * 4 + x] = px[y * 4 + x];
+            }
+        return;
+    }
+    int bpp = BPP[fmt];
+    uint32_t rowb = t->bufw * (uint32_t)bpp / 8;
+    uint32_t lut[256];
+    if (fmt == 4 || fmt == 5)
+        for (int i = 0; i < (fmt == 4 ? 16 : 256); i++) lut[i] = clut_color(st, (uint32_t)i);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint32_t bx = (uint32_t)(x * bpp) / 8, off;
+            if (t->swz) off = ((uint32_t)(y / 8) * (rowb / 16) + bx / 16) * 128 + (uint32_t)(y % 8) * 16 + bx % 16;
+            else        off = (uint32_t)y * rowb + bx;
+            uint32_t c = 0;
+            switch (fmt) {
+            case 3: memcpy(&c, src + off, 4); break;
+            case 4: c = lut[(src[off] >> ((x & 1) * 4)) & 15]; break;
+            case 5: c = lut[src[off]]; break;
+            case 6: { uint16_t v; memcpy(&v, src + off, 2); c = clut_color(st, v); break; }
+            case 7: { uint32_t v; memcpy(&v, src + off, 4); c = clut_color(st, v); break; }
+            default: { uint16_t v; memcpy(&v, src + off, 2); c = from16(v, fmt); break; }
+            }
+            t->px[y * w + x] = c;
         }
     }
 }
 
-/* A sprite is the PSP's 2D primitive: two vertices giving opposite corners of
- * an axis-aligned rectangle. The far edge is exclusive so adjacent sprites tile
- * without overlapping. */
-static void sw_sprite(const psp_vertex *a, const psp_vertex *b) {
-    int x0 = a->x < b->x ? a->x : b->x, x1 = a->x > b->x ? a->x : b->x;
-    int y0 = a->y < b->y ? a->y : b->y, y1 = a->y > b->y ? a->y : b->y;
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++) put_pixel(x, y, b->rgba);
+static const texture *get_texture(const psp_draw_state *st) {
+    const uint32_t *r = st->reg;
+    uint32_t addr = (r[0xA0] & 0xFFFFF0) | ((r[0xA8] & 0x0F0000) << 8);
+    uint32_t bufw = r[0xA8] & 0x7FF, fmt = r[0xC3] & 15, swz = r[0xC2] & 1;
+    int lw = r[0xB8] & 15, lh = (r[0xB8] >> 8) & 15;
+    if (lw > 9) lw = 9;
+    if (lh > 9) lh = 9;
+    int w = 1 << lw, h = 1 << lh;
+    if (fmt > 10) return NULL;
+    if (!bufw) bufw = (uint32_t)w;
+    uint32_t clutkey = 0;
+    if (fmt >= 4 && fmt <= 7)
+        clutkey = (uint32_t)hash_bytes(st->clut, 1024, r[0xC5] + 1) | 1;
+
+    texture *t = NULL, *old = &g_tex[0];
+    for (int i = 0; i < NTEX; i++) {
+        texture *c = &g_tex[i];
+        if (c->px && c->addr == addr && c->bufw == bufw && c->fmt == fmt && c->swz == swz &&
+            c->clutkey == clutkey && c->w == w && c->h == h) { t = c; break; }
+        if (c->used < old->used) old = c;
+    }
+    if (t && t->serial == st->serial) { t->used = ++g_tick; return t; }
+
+    uint32_t len;
+    if (fmt >= 8) len = bufw / 4 * (uint32_t)((h + 3) / 4) * (fmt == 8 ? 8u : 16u);
+    else {
+        uint32_t rowb = bufw * (uint32_t)BPP[fmt] / 8;
+        if (swz && rowb < 16) rowb = 16;
+        len = rowb * (uint32_t)(swz ? (h + 7) & ~7 : h);
+    }
+    const uint8_t *src = range(addr, len);
+    if (!src || !len) return NULL;
+    uint64_t hv = hash_bytes(src, len, len);
+
+    if (t && t->hash == hv) { t->serial = st->serial; t->used = ++g_tick; return t; }
+    if (!t) {
+        t = old;
+        t->addr = addr; t->bufw = bufw; t->fmt = fmt; t->swz = swz; t->clutkey = clutkey;
+        t->w = w; t->h = h;
+    }
+    size_t need = (size_t)w * (size_t)h;
+    if (need > t->cap) {
+        uint32_t *n = (uint32_t *)realloc(t->px, need * 4);
+        if (!n) return NULL;
+        t->px = n; t->cap = need;
+    }
+    t->hash = hv; t->serial = st->serial; t->used = ++g_tick;
+    decode(st, t, src);
+    return t;
 }
 
-static void sw_draw(int prim, const psp_vertex *v, int count) {
-    switch (prim) {
-    case PSP_PRIM_SPRITES:
-        for (int i = 0; i + 1 < count; i += 2) sw_sprite(&v[i], &v[i + 1]);
-        break;
-    case PSP_PRIM_TRIANGLES:
-        for (int i = 0; i + 2 < count; i += 3) sw_tri(&v[i], &v[i + 1], &v[i + 2]);
-        break;
-    case PSP_PRIM_TRIANGLE_STRIP:
-        for (int i = 0; i + 2 < count; i++) sw_tri(&v[i], &v[i + 1], &v[i + 2]);
-        break;
-    default:
-        break;                       /* points, lines, fans: not yet */
+/* ---- per-draw state ------------------------------------------------------ */
+
+typedef struct {
+    uint8_t *fb; uint16_t *zb;
+    int fbfmt, fbw, zbw, x0, y0, x1, y1;           /* scissor, inclusive */
+    const texture *tex;
+    int clampu, clampv, linear, tfunc, talpha, dbl;
+    uint32_t env;
+    int ztest, zfunc, zwrite, atest, afunc, aref, amask;
+    int blend, sfac, dfac, beq; uint32_t sfix, dfix;
+    int fog; uint32_t fogc;
+    int clear, ccolor, calpha, cdepth;
+    uint32_t pmask;
+    int gouraud;
+} raster;
+
+static int setup(const psp_draw_state *st, raster *s) {
+    const uint32_t *r = st->reg;
+    memset(s, 0, sizeof *s);
+    s->fbfmt = r[0xD2] & 3;
+    s->fbw = r[0x9D] & 0x7FC;
+    uint32_t fbaddr = PSP_VRAM_BASE | (r[0x9C] & (PSP_VRAM_SIZE - 1) & ~15u);
+    if (!s->fbw) return 0;
+    s->x0 = r[0xD4] & 1023; s->y0 = (r[0xD4] >> 10) & 1023;
+    s->x1 = r[0xD5] & 1023; s->y1 = (r[0xD5] >> 10) & 1023;
+    if (!r[0xD5]) { s->x1 = 479; s->y1 = 271; }
+    if (s->x1 >= s->fbw) s->x1 = s->fbw - 1;
+    if (s->y1 > 511) s->y1 = 511;
+    s->fb = range(fbaddr, (uint32_t)(s->fbw * (s->y1 + 1)) * (s->fbfmt == 3 ? 4u : 2u));
+    if (!s->fb) return 0;
+
+    s->clear = r[0xD3] & 1;
+    s->ccolor = (r[0xD3] >> 8) & 1; s->calpha = (r[0xD3] >> 9) & 1; s->cdepth = (r[0xD3] >> 10) & 1;
+    s->zbw = r[0x9F] & 0x7FC;
+    s->ztest = !s->clear && (r[0x23] & 1);
+    s->zfunc = r[0xDE] & 7;
+    s->zwrite = s->clear ? s->cdepth : (s->ztest && !(r[0xE7] & 1));
+    if ((s->ztest || s->zwrite) && s->zbw) {
+        uint32_t zaddr = PSP_VRAM_BASE | (r[0x9E] & (PSP_VRAM_SIZE - 1) & ~15u);
+        int h = s->y1 + 1;
+        s->zb = (uint16_t *)(void *)range(zaddr, (uint32_t)(s->zbw * h) * 2u);
+        if (s->x1 >= s->zbw) s->x1 = s->zbw - 1;
+    }
+    if (!s->zb) s->ztest = s->zwrite = 0;
+    s->gouraud = r[0x50] & 1;
+    if (s->clear) return 1;
+
+    s->tex = (r[0x1E] & 1) ? get_texture(st) : NULL;
+    s->clampu = r[0xC7] & 1; s->clampv = (r[0xC7] >> 8) & 1;
+    s->linear = (r[0xC6] >> 8) & 1;
+    s->tfunc = r[0xC9] & 7; s->talpha = (r[0xC9] >> 8) & 1; s->dbl = (r[0xC9] >> 16) & 1;
+    s->env = r[0xCA];
+    s->atest = r[0x22] & 1; s->afunc = r[0xDB] & 7;
+    s->aref = (r[0xDB] >> 8) & 255; s->amask = (r[0xDB] >> 16) & 255;
+    s->aref &= s->amask;
+    s->blend = r[0x21] & 1; s->sfac = r[0xDF] & 15; s->dfac = (r[0xDF] >> 4) & 15; s->beq = (r[0xDF] >> 8) & 7;
+    s->sfix = r[0xE0]; s->dfix = r[0xE1];
+    s->fog = r[0x1F] & 1; s->fogc = r[0xCF];
+    s->pmask = (r[0xE8] & 0xFFFFFF) | ((r[0xE9] & 255) << 24);
+    return 1;
+}
+
+/* ---- pixel pipeline ------------------------------------------------------ */
+
+static inline int compare(int func, int v, int ref) {
+    switch (func) {
+    case 0: return 0;
+    case 1: return 1;
+    case 2: return v == ref;
+    case 3: return v != ref;
+    case 4: return v < ref;
+    case 5: return v <= ref;
+    case 6: return v > ref;
+    default: return v >= ref;
     }
 }
 
-static void sw_noop(void) { }
+static inline int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
-const psp_render_backend psp_render_software = {
-    "software", sw_init, sw_shutdown, sw_target, sw_draw, sw_noop, sw_noop
-};
+static inline int wrap(int c, int size, int clamp) {
+    if (clamp) return c < 0 ? 0 : c >= size ? size - 1 : c;
+    return c & (size - 1);
+}
 
-/* ---- null backend -------------------------------------------------------- */
+static inline uint32_t sample(const raster *s, float u, float v) {
+    const texture *t = s->tex;
+    if (!(u > -1e6f && u < 1e6f)) u = 0;
+    if (!(v > -1e6f && v < 1e6f)) v = 0;
+    if (!s->linear) {
+        int x = wrap((int)floorf(u), t->w, s->clampu), y = wrap((int)floorf(v), t->h, s->clampv);
+        return t->px[y * t->w + x];
+    }
+    int fu = (int)floorf(u * 256.0f) - 128, fv = (int)floorf(v * 256.0f) - 128;
+    int x = fu >> 8, y = fv >> 8, ax = fu & 255, ay = fv & 255;
+    int x0 = wrap(x, t->w, s->clampu), x1 = wrap(x + 1, t->w, s->clampu);
+    int y0 = wrap(y, t->h, s->clampv) * t->w, y1 = wrap(y + 1, t->h, s->clampv) * t->w;
+    uint32_t a = t->px[y0 + x0], b = t->px[y0 + x1], c = t->px[y1 + x0], d = t->px[y1 + x1];
+    uint32_t out = 0;
+    for (int k = 0; k < 32; k += 8) {
+        int top = (int)((a >> k) & 255) * (256 - ax) + (int)((b >> k) & 255) * ax;
+        int bot = (int)((c >> k) & 255) * (256 - ax) + (int)((d >> k) & 255) * ax;
+        out |= (uint32_t)((top * (256 - ay) + bot * ay) >> 16) << k;
+    }
+    return out;
+}
 
-/* Draws nothing, and that is the point. During bring-up the question is
- * usually "did the game ask to draw" rather than "does it look right", and the
- * answer is clearer without pixels in the way. */
+static inline uint32_t texfunc(const raster *s, uint32_t tx, uint32_t c) {
+    int r, g, b, a = CA(c);
+    switch (s->tfunc) {
+    case 0:   /* modulate */
+        r = (CR(c) * (CR(tx) + 1)) >> 8; g = (CG(c) * (CG(tx) + 1)) >> 8; b = (CB(c) * (CB(tx) + 1)) >> 8;
+        if (s->talpha) a = (a * (CA(tx) + 1)) >> 8;
+        break;
+    case 1:   /* decal */
+        if (s->talpha) {
+            int ta = CA(tx);
+            r = (CR(tx) * ta + CR(c) * (255 - ta)) / 255;
+            g = (CG(tx) * ta + CG(c) * (255 - ta)) / 255;
+            b = (CB(tx) * ta + CB(c) * (255 - ta)) / 255;
+        } else { r = CR(tx); g = CG(tx); b = CB(tx); }
+        break;
+    case 2:   /* blend with the environment colour */
+        r = (CR(c) * (255 - CR(tx)) + CR(s->env) * CR(tx)) / 255;
+        g = (CG(c) * (255 - CG(tx)) + CG(s->env) * CG(tx)) / 255;
+        b = (CB(c) * (255 - CB(tx)) + CB(s->env) * CB(tx)) / 255;
+        if (s->talpha) a = (a * (CA(tx) + 1)) >> 8;
+        break;
+    case 3:   /* replace */
+        r = CR(tx); g = CG(tx); b = CB(tx);
+        if (s->talpha) a = CA(tx);
+        break;
+    default:  /* add */
+        r = CR(c) + CR(tx); g = CG(c) + CG(tx); b = CB(c) + CB(tx);
+        if (s->talpha) a = (a * (CA(tx) + 1)) >> 8;
+        break;
+    }
+    if (s->dbl) { r *= 2; g *= 2; b *= 2; }
+    return rgba(clamp255(r), clamp255(g), clamp255(b), a);
+}
 
-static int null_init(int w, int h) { (void)w; (void)h; return 0; }
-static void null_target(uint32_t a, uint32_t s, int f) { (void)a; (void)s; (void)f; }
-static void null_draw(int p, const psp_vertex *v, int n) { (void)p; (void)v; (void)n; }
-static void null_noop(void) { }
+/* Factor as per-channel 0..255; `other` is dst for the source factor and
+ * src for the destination factor. */
+static inline void factor(int f, uint32_t other, int sa, int da, uint32_t fix, int out[3]) {
+    int v;
+    switch (f) {
+    case 0: out[0] = CR(other); out[1] = CG(other); out[2] = CB(other); return;
+    case 1: out[0] = 255 - CR(other); out[1] = 255 - CG(other); out[2] = 255 - CB(other); return;
+    case 2: v = sa; break;
+    case 3: v = 255 - sa; break;
+    case 4: v = da; break;
+    case 5: v = 255 - da; break;
+    case 6: v = clamp255(2 * sa); break;
+    case 7: v = 255 - clamp255(2 * sa); break;
+    case 8: v = clamp255(2 * da); break;
+    case 9: v = 255 - clamp255(2 * da); break;
+    default: out[0] = CR(fix); out[1] = CG(fix); out[2] = CB(fix); return;
+    }
+    out[0] = out[1] = out[2] = v;
+}
 
-const psp_render_backend psp_render_null = {
-    "null", null_init, null_noop, null_target, null_draw, null_noop, null_noop
-};
+static inline uint32_t blend(const raster *s, uint32_t src, uint32_t dst) {
+    int sf[3], df[3], out[3];
+    factor(s->sfac, dst, CA(src), CA(dst), s->sfix, sf);
+    factor(s->dfac, src, CA(src), CA(dst), s->dfix, df);
+    for (int k = 0; k < 3; k++) {
+        int a = (int)((src >> (8 * k)) & 255), b = (int)((dst >> (8 * k)) & 255);
+        int x = (a * (sf[k] + (sf[k] >> 7))) >> 8, y = (b * (df[k] + (df[k] >> 7))) >> 8;
+        switch (s->beq) {
+        case 0: out[k] = x + y; break;
+        case 1: out[k] = x - y; break;
+        case 2: out[k] = y - x; break;
+        case 3: out[k] = a < b ? a : b; break;
+        case 4: out[k] = a > b ? a : b; break;
+        default: out[k] = abs(a - b); break;
+        }
+        out[k] = clamp255(out[k]);
+    }
+    return rgba(out[0], out[1], out[2], CA(src));
+}
+
+static inline void pixel(const raster *s, int x, int y, int z, float u, float v,
+                         uint32_t col, float fog) {
+    uint16_t *zp = s->zb ? s->zb + y * s->zbw + x : NULL;
+    if (z < 0) z = 0; else if (z > 65535) z = 65535;
+    if (s->ztest && !compare(s->zfunc, z, *zp)) return;
+
+    uint32_t c = col;
+    if (s->tex) c = texfunc(s, sample(s, u, v), c);
+    if (s->atest && !compare(s->afunc, CA(c) & s->amask, s->aref)) return;
+    if (s->fog) {
+        int f = fog >= 1.0f ? 256 : fog <= 0.0f ? 0 : (int)(fog * 256.0f);
+        if (f < 256)
+            c = rgba((CR(c) * f + CR(s->fogc) * (256 - f)) >> 8, (CG(c) * f + CG(s->fogc) * (256 - f)) >> 8,
+                     (CB(c) * f + CB(s->fogc) * (256 - f)) >> 8, CA(c));
+    }
+    if (s->zwrite) *zp = (uint16_t)z;
+
+    uint32_t dst = 0;
+    int need_dst = s->blend || s->pmask || (s->clear && !(s->ccolor && s->calpha));
+    if (s->fbfmt == 3) {
+        uint32_t *p = (uint32_t *)(void *)s->fb + y * s->fbw + x;
+        if (need_dst) dst = *p;
+        if (s->blend) c = blend(s, c, dst);
+        if (s->clear) {
+            if (!s->ccolor) c = (c & 0xFF000000u) | (dst & 0xFFFFFF);
+            if (!s->calpha) c = (c & 0xFFFFFF) | (dst & 0xFF000000u);
+        } else if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
+        *p = c;
+    } else {
+        uint16_t *p = (uint16_t *)(void *)s->fb + y * s->fbw + x;
+        if (need_dst) dst = from16(*p, s->fbfmt);
+        if (s->blend) c = blend(s, c, dst);
+        if (s->clear) {
+            if (!s->ccolor) c = (c & 0xFF000000u) | (dst & 0xFFFFFF);
+            if (!s->calpha) c = (c & 0xFFFFFF) | (dst & 0xFF000000u);
+        } else if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
+        *p = to16(c, s->fbfmt);
+    }
+    g_pixels++;
+}
+
+/* ---- primitives ---------------------------------------------------------- */
+
+static inline int sub(float v) {          /* 28.4 fixed point, bounded */
+    if (!(v > -8192.0f)) v = -8192.0f;
+    if (v > 8192.0f) v = 8192.0f;
+    return (int)lrintf(v * 16.0f);
+}
+
+static void triangle(const raster *s, const psp_vertex *a, const psp_vertex *b, const psp_vertex *c) {
+    int ax = sub(a->x), ay = sub(a->y), bx = sub(b->x), by = sub(b->y), cx = sub(c->x), cy = sub(c->y);
+    int64_t area = (int64_t)(bx - ax) * (cy - ay) - (int64_t)(by - ay) * (cx - ax);
+    if (!area) return;
+    const psp_vertex *flat = c;
+    if (area < 0) {
+        const psp_vertex *t = b; b = c; c = t;
+        int i = bx; bx = cx; cx = i; i = by; by = cy; cy = i;
+        area = -area;
+    }
+    int minx = (ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx)) >> 4;
+    int maxx = (ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx)) >> 4;
+    int miny = (ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy)) >> 4;
+    int maxy = (ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy)) >> 4;
+    if (minx < s->x0) minx = s->x0;
+    if (miny < s->y0) miny = s->y0;
+    if (maxx > s->x1) maxx = s->x1;
+    if (maxy > s->y1) maxy = s->y1;
+    if (minx > maxx || miny > maxy) return;
+
+    /* Edge i is opposite vertex i. Top and left edges own their pixels. */
+    const int ex[3][4] = { { bx, by, cx, cy }, { cx, cy, ax, ay }, { ax, ay, bx, by } };
+    int64_t row[3], dx[3], dy[3];
+    int bias[3];
+    for (int i = 0; i < 3; i++) {
+        int x0 = ex[i][0], y0 = ex[i][1], x1 = ex[i][2], y1 = ex[i][3];
+        int px = minx * 16 + 8, py = miny * 16 + 8;
+        row[i] = (int64_t)(x1 - x0) * (py - y0) - (int64_t)(y1 - y0) * (px - x0);
+        dx[i] = -(int64_t)(y1 - y0) * 16;
+        dy[i] = (int64_t)(x1 - x0) * 16;
+        bias[i] = (y1 < y0 || (y1 == y0 && x1 > x0)) ? 0 : -1;
+    }
+    float inv = 1.0f / (float)area;
+    float uw[3] = { a->u * a->rhw, b->u * b->rhw, c->u * c->rhw };
+    float vw[3] = { a->v * a->rhw, b->v * b->rhw, c->v * c->rhw };
+    int smooth = s->gouraud && (a->rgba != b->rgba || a->rgba != c->rgba);
+
+    for (int y = miny; y <= maxy; y++) {
+        int64_t e0 = row[0], e1 = row[1], e2 = row[2];
+        int inside = 0;
+        for (int x = minx; x <= maxx; x++) {
+            if ((e0 + bias[0]) >= 0 && (e1 + bias[1]) >= 0 && (e2 + bias[2]) >= 0) {
+                inside = 1;
+                float l0 = (float)e0 * inv, l1 = (float)e1 * inv, l2 = 1.0f - l0 - l1;
+                int z = (int)(l0 * a->z + l1 * b->z + l2 * c->z + 0.5f);
+                float u = 0, v = 0, fog = 1;
+                if (s->tex) {
+                    float w = 1.0f / (l0 * a->rhw + l1 * b->rhw + l2 * c->rhw);
+                    u = (l0 * uw[0] + l1 * uw[1] + l2 * uw[2]) * w;
+                    v = (l0 * vw[0] + l1 * vw[1] + l2 * vw[2]) * w;
+                }
+                if (s->fog) fog = l0 * a->fog + l1 * b->fog + l2 * c->fog;
+                uint32_t col = flat->rgba;
+                if (smooth) {
+                    col = 0;
+                    for (int k = 0; k < 32; k += 8)
+                        col |= (uint32_t)clamp255((int)(l0 * ((a->rgba >> k) & 255) + l1 * ((b->rgba >> k) & 255) +
+                                                        l2 * ((c->rgba >> k) & 255) + 0.5f)) << k;
+                }
+                pixel(s, x, y, z, u, v, col, fog);
+            } else if (inside) break;
+            e0 += dx[0]; e1 += dx[1]; e2 += dx[2];
+        }
+        row[0] += dy[0]; row[1] += dy[1]; row[2] += dy[2];
+    }
+}
+
+/* Two opposite corners of a rectangle; colour, depth and fog come from the
+ * second. The far edge is exclusive so adjacent sprites tile. */
+static void sprite(const raster *s, const psp_vertex *a, const psp_vertex *b) {
+    float fx0 = a->x, fx1 = b->x, fy0 = a->y, fy1 = b->y;
+    if (fx0 == fx1 || fy0 == fy1) return;
+    float du = (b->u - a->u) / (fx1 - fx0), dv = (b->v - a->v) / (fy1 - fy0);
+    float lx = fx0 < fx1 ? fx0 : fx1, hx = fx0 < fx1 ? fx1 : fx0;
+    float ly = fy0 < fy1 ? fy0 : fy1, hy = fy0 < fy1 ? fy1 : fy0;
+    if (!(hx > 0) || !(hy > 0) || !(lx < 4096) || !(ly < 4096)) return;
+    if (lx < -4096) lx = -4096;
+    if (ly < -4096) ly = -4096;
+    if (hx > 4096) hx = 4096;
+    if (hy > 4096) hy = 4096;
+    int x0 = (int)ceilf(lx - 0.5f), x1 = (int)ceilf(hx - 0.5f);
+    int y0 = (int)ceilf(ly - 0.5f), y1 = (int)ceilf(hy - 0.5f);
+    if (x0 < s->x0) x0 = s->x0;
+    if (y0 < s->y0) y0 = s->y0;
+    if (x1 > s->x1 + 1) x1 = s->x1 + 1;
+    if (y1 > s->y1 + 1) y1 = s->y1 + 1;
+    for (int y = y0; y < y1; y++) {
+        float v = a->v + ((float)y + 0.5f - fy0) * dv;
+        for (int x = x0; x < x1; x++)
+            pixel(s, x, y, (int)b->z, a->u + ((float)x + 0.5f - fx0) * du, v, b->rgba, b->fog);
+    }
+}
+
+static int sw_init(int w, int h) { (void)w; (void)h; return 0; }
+static void sw_shutdown(void) { }
+
+static void sw_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int count) {
+    raster s;
+    if (!setup(st, &s)) return;
+    if (prim == PSP_PRIM_SPRITES)
+        for (int i = 0; i + 1 < count; i += 2) sprite(&s, &v[i], &v[i + 1]);
+    else
+        for (int i = 0; i + 2 < count; i += 3) triangle(&s, &v[i], &v[i + 1], &v[i + 2]);
+}
+
+const psp_render_backend psp_render_software = { "software", sw_init, sw_shutdown, sw_draw };
+
+static void null_draw(const psp_draw_state *st, int p, const psp_vertex *v, int n) {
+    (void)st; (void)p; (void)v; (void)n;
+}
+const psp_render_backend psp_render_null = { "null", sw_init, sw_shutdown, null_draw };
 
 /* ---- selection ----------------------------------------------------------- */
 
@@ -128,12 +567,9 @@ static const psp_render_backend *g_backend = &psp_render_software;
 const psp_render_backend *psp_render_current(void) { return g_backend; }
 
 int psp_render_select(const char *name) {
-    static const psp_render_backend *const all[] = {
-        &psp_render_software, &psp_render_null
-    };
+    static const psp_render_backend *const all[] = { &psp_render_software, &psp_render_null };
     if (!name) return -1;
-    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++)
         if (strcmp(all[i]->name, name) == 0) { g_backend = all[i]; return 0; }
-    }
-    return -1;                       /* unknown: keep the current backend */
+    return -1;
 }
