@@ -20,12 +20,13 @@ int      psp_display_format(void);
 /* DSW_SCALE=2: render at 2x and capture what the Switch would show. */
 static void capture(const char *path) {
     if (psp_render_scale() == 1) { psp_display_capture(path); return; }
-    static uint32_t img[960 * 544];
+    static uint32_t img[1920 * 1088];
+    const int w = 480 * psp_render_scale(), h = 272 * psp_render_scale();
     FILE *f = fopen(path, "wb");
     if (!f) return;
     if (psp_render_read_display(img, psp_display_framebuffer(), psp_display_stride(), psp_display_format())) {
-        fprintf(f, "P6\n960 544\n255\n");
-        for (int i = 0; i < 960 * 544; i++) fwrite(&img[i], 1, 3, f);
+        fprintf(f, "P6\n%d %d\n255\n", w, h);
+        for (int i = 0; i < w * h; i++) fwrite(&img[i], 1, 3, f);
     }
     fclose(f);
 }

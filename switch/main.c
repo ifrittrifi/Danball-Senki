@@ -51,7 +51,8 @@ static void load_config(void) {
             if (sscanf(line, " resolusi = %d", &v) == 1) scale = v;
         fclose(f);
     } else if ((f = fopen(DIR "config.ini", "w")) != NULL) {
-        fputs("# Resolusi gambar: 1 = 480x272 (paling ringan), 2 = 960x544\n"
+        fputs("# Resolusi gambar, kelipatan 480x272 PSP: 1, 2, 3 atau 4.\n"
+              "# Makin besar makin berat (2x = 4 kali lebih banyak piksel).\n"
               "resolusi=2\n", f);
         fclose(f);
     }

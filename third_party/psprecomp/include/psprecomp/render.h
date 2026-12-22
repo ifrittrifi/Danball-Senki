@@ -53,7 +53,7 @@ extern const psp_render_backend psp_render_null;
 uint64_t psp_render_pixels(void);
 void     psp_render_reset_pixels(void);
 
-/* Internal resolution of the software renderer: 1 (480x272) or 2 (960x544). */
+/* Internal resolution of the software renderer: 1 to 4 times 480x272. */
 void psp_render_set_scale(int scale);
 int  psp_render_scale(void);
 /* The buffer on screen as opaque RGBA8 at 480*scale x 272*scale. */

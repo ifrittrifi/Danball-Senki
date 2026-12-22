@@ -65,6 +65,6 @@ game dimuat dari situ.
 resolusi=2
 ```
 
-`2` = 960x544 (bawaan), `1` = 480x272 (lebih ringan).
+Angkanya kelipatan resolusi asli PSP: `1` = 480x272, `2` = 960x544 (bawaan), `3` = 1440x816, `4` = 1920x1088. Makin besar makin berat.
 
 L + R + Minus menyimpan `dump.bin` (isi memori PSP, untuk mencari bug gambar). Berisi data game, jangan dibagikan ke umum.

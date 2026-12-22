@@ -246,7 +246,7 @@ typedef struct {
     uint32_t pmask;
     int gouraud;
     int band, nbands;            /* draw only the rows this band owns */
-    int scale;                   /* 2 when fb is a high resolution copy */
+    int scale;                   /* above 1 when fb is a high resolution copy */
     uint8_t *gfb;                /* then: the guest buffer behind it */
     int gfmt, gfbw;
 } raster;
@@ -265,12 +265,15 @@ static inline int mine(const raster *s, int y) {
 #define HI_W 512
 #define HI_H 272
 #define HI_TARGETS 4
+#define HI_MAX 4
 
 typedef struct { uint32_t addr; uint32_t *color; uint16_t *z; } hi_target;
 static hi_target g_hi[HI_TARGETS];
 static int g_scale = 1;
 
-void psp_render_set_scale(int scale) { g_scale = scale == 2 ? 2 : 1; }
+void psp_render_set_scale(int scale) {
+    g_scale = scale < 1 ? 1 : scale > HI_MAX ? HI_MAX : scale;
+}
 int psp_render_scale(void) { return g_scale; }
 
 static hi_target *hi_find(uint32_t addr) {
@@ -285,7 +288,8 @@ static hi_target *hi_get(uint32_t addr, const uint8_t *guest, int fmt) {
     for (int i = 0; i < HI_TARGETS && !t; i++)
         if (!g_hi[i].color) t = &g_hi[i];
     if (!t) return NULL;
-    const size_t n = (size_t)HI_W * HI_H * 4;
+    const int k = g_scale;
+    const size_t n = (size_t)HI_W * HI_H * (size_t)(k * k);
     t->color = (uint32_t *)malloc(n * sizeof *t->color);
     t->z = (uint16_t *)calloc(n, sizeof *t->z);
     if (!t->color || !t->z) {
@@ -294,10 +298,10 @@ static hi_target *hi_get(uint32_t addr, const uint8_t *guest, int fmt) {
         return NULL;
     }
     t->addr = addr;
-    for (int y = 0; y < HI_H * 2; y++)
-        for (int x = 0; x < HI_W * 2; x++) {
-            const size_t at = (size_t)(y / 2) * HI_W + (size_t)(x / 2);
-            t->color[(size_t)y * HI_W * 2 + x] =
+    for (int y = 0; y < HI_H * k; y++)
+        for (int x = 0; x < HI_W * k; x++) {
+            const size_t at = (size_t)(y / k) * HI_W + (size_t)(x / k);
+            t->color[(size_t)y * HI_W * k + x] =
                 fmt == 3 ? ((const uint32_t *)(const void *)guest)[at]
                          : from16(((const uint16_t *)(const void *)guest)[at], fmt);
         }
@@ -307,28 +311,30 @@ static hi_target *hi_get(uint32_t addr, const uint8_t *guest, int fmt) {
 /* Point the raster at the high resolution copy of its target, if it has one. */
 static void hi_redirect(raster *s, uint32_t fbaddr) {
     s->scale = 1;
-    if (g_scale != 2 || s->fbw != HI_W || s->y1 >= HI_H) return;
+    const int k = g_scale;
+    if (k == 1 || s->fbw != HI_W || s->y1 >= HI_H) return;
     if (!range(fbaddr, HI_W * HI_H * (s->fbfmt == 3 ? 4u : 2u))) return;
     hi_target *t = hi_get(fbaddr, s->fb, s->fbfmt);
     if (!t) return;
     s->gfb = s->fb; s->gfmt = s->fbfmt; s->gfbw = s->fbw;
-    s->scale = 2;
-    s->fb = (uint8_t *)t->color; s->fbfmt = 3; s->fbw = HI_W * 2;
-    if (s->zb) { s->zb = t->z; s->zbw = HI_W * 2; }
-    s->x0 *= 2; s->y0 *= 2;
-    s->x1 = s->x1 * 2 + 1; s->y1 = s->y1 * 2 + 1;
+    s->scale = k;
+    s->fb = (uint8_t *)t->color; s->fbfmt = 3; s->fbw = HI_W * k;
+    if (s->zb) { s->zb = t->z; s->zbw = HI_W * k; }
+    s->x0 *= k; s->y0 *= k;
+    s->x1 = (s->x1 + 1) * k - 1; s->y1 = (s->y1 + 1) * k - 1;
 }
 
 /* Copy the drawn area (high resolution pixels, far edge excluded) back. */
 static void hi_write_back(const raster *s, int x0, int y0, int x1, int y1) {
-    for (int y = (y0 + 1) / 2; y * 2 < y1; y++) {
-        const uint32_t *src = (const uint32_t *)(const void *)s->fb + (size_t)y * 2 * s->fbw;
+    const int k = s->scale;
+    for (int y = (y0 + k - 1) / k; y * k < y1; y++) {
+        const uint32_t *src = (const uint32_t *)(const void *)s->fb + (size_t)y * k * s->fbw;
         if (s->gfmt == 3) {
             uint32_t *d = (uint32_t *)(void *)s->gfb + (size_t)y * s->gfbw;
-            for (int x = (x0 + 1) / 2; x * 2 < x1; x++) d[x] = src[x * 2];
+            for (int x = (x0 + k - 1) / k; x * k < x1; x++) d[x] = src[x * k];
         } else {
             uint16_t *d = (uint16_t *)(void *)s->gfb + (size_t)y * s->gfbw;
-            for (int x = (x0 + 1) / 2; x * 2 < x1; x++) d[x] = to16(src[x * 2], s->gfmt);
+            for (int x = (x0 + k - 1) / k; x * k < x1; x++) d[x] = to16(src[x * k], s->gfmt);
         }
     }
 }
@@ -891,7 +897,7 @@ static void sw_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
     float lx = 1e9f, ly = 1e9f, hx = -1e9f, hy = -1e9f;
     for (int i = 0; i < count; i++) {
         big[i] = v[i];
-        big[i].x *= 2.0f; big[i].y *= 2.0f;
+        big[i].x *= (float)s.scale; big[i].y *= (float)s.scale;
         lx = fminf(lx, big[i].x); hx = fmaxf(hx, big[i].x);
         ly = fminf(ly, big[i].y); hy = fmaxf(hy, big[i].y);
     }
@@ -913,7 +919,7 @@ int psp_render_read_display(uint32_t *out, uint32_t base, uint32_t stride, int f
     const uint32_t bpp = fmt == 3 ? 4u : 2u;
     const uint8_t *src = range(in_vram, (stride * 271u + 480u) * bpp);
     if (!src) return 0;
-    const hi_target *t = g_scale == 2 && stride == HI_W ? hi_find(in_vram) : NULL;
+    const hi_target *t = g_scale > 1 && stride == HI_W ? hi_find(in_vram) : NULL;
     const int k = g_scale, w = 480 * k;
 
     for (int y = 0; y < 272; y++) {
@@ -925,16 +931,16 @@ int psp_render_read_display(uint32_t *out, uint32_t base, uint32_t stride, int f
             else for (int x = 0; x < 480; x++) d[x] = opaque_of(s16[x], fmt);
             continue;
         }
-        const uint32_t *h0 = t ? t->color + (size_t)y * 2 * HI_W * 2 : NULL;
-        const uint32_t *h1 = t ? h0 + HI_W * 2 : NULL;
+        const uint32_t *h = t ? t->color + (size_t)y * k * HI_W * k : NULL;
         for (int x = 0; x < 480; x++) {
             const uint32_t g = fmt == 3 ? s32[x] : s16[x];
             /* Still what the draws left there: show the fine pixels. */
-            if (t && g == (fmt == 3 ? h0[2 * x] : (uint32_t)to16(h0[2 * x], fmt))) {
-                d[2 * x] = h0[2 * x] | 0xFF000000u; d[2 * x + 1] = h0[2 * x + 1] | 0xFF000000u;
-                d[w + 2 * x] = h1[2 * x] | 0xFF000000u; d[w + 2 * x + 1] = h1[2 * x + 1] | 0xFF000000u;
-            } else {
-                d[2 * x] = d[2 * x + 1] = d[w + 2 * x] = d[w + 2 * x + 1] = opaque_of(g, fmt);
+            const int fine = h && g == (fmt == 3 ? h[k * x] : (uint32_t)to16(h[k * x], fmt));
+            const uint32_t flat = fine ? 0 : opaque_of(g, fmt);
+            for (int j = 0; j < k; j++) {
+                uint32_t *to = d + (size_t)j * w + (size_t)k * x;
+                const uint32_t *from = fine ? h + (size_t)j * HI_W * k + (size_t)k * x : NULL;
+                for (int i = 0; i < k; i++) to[i] = fine ? from[i] | 0xFF000000u : flat;
             }
         }
     }
