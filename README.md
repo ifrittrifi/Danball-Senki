@@ -56,3 +56,15 @@ game dimuat dari situ.
   [PES6-NX](https://gitlab.com/alexyt2021es/PES6-NX) / PES6ANDROIDPORT (GPL-3.0), ditambah
   perbaikan deteksi impor untuk ELF tanpa section header.
 - Repo ini GPL-3.0 (`LICENSE`).
+
+## Pengaturan
+
+`sdmc:/switch/Danball-Senki/config.ini` dibuat otomatis saat pertama dijalankan:
+
+```
+resolusi=2
+```
+
+`2` = 960x544 (bawaan), `1` = 480x272 (lebih ringan).
+
+L + R + Minus menyimpan `dump.bin` (isi memori PSP, untuk mencari bug gambar). Berisi data game, jangan dibagikan ke umum.

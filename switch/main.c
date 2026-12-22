@@ -12,6 +12,7 @@
 #include "audio.h"
 #include "rpool.h"
 #include <psprecomp/overlay.h>
+#include <psprecomp/render.h>
 
 #define DIR "sdmc:/switch/Danball-Senki/"
 
@@ -19,6 +20,9 @@ void psp_recomp_register(void);
 void psp_threadman_run(void);
 void psp_ctrl_set(uint32_t buttons, uint8_t ax, uint8_t ay);
 void psp_set_vblank_hook(void (*fn)(void));
+uint32_t psp_display_framebuffer(void);
+uint32_t psp_display_stride(void);
+int      psp_display_format(void);
 void psp_threadman_set_realtime(int on);
 
 static void wait_exit(const char *msg) {
@@ -35,6 +39,52 @@ static void wait_exit(const char *msg) {
 
 static int g_vk;          /* Vulkan aktif (konsol teks sudah ditutup) */
 static PadState g_pad;
+
+/* config.ini di folder game; dibuat dengan nilai bawaan bila belum ada. */
+static void load_config(void) {
+    int scale = 2;
+    FILE *f = fopen(DIR "config.ini", "r");
+    if (f) {
+        char line[128];
+        int v;
+        while (fgets(line, sizeof line, f))
+            if (sscanf(line, " resolusi = %d", &v) == 1) scale = v;
+        fclose(f);
+    } else if ((f = fopen(DIR "config.ini", "w")) != NULL) {
+        fputs("# Resolusi gambar: 1 = 480x272 (paling ringan), 2 = 960x544\n"
+              "resolusi=2\n", f);
+        fclose(f);
+    }
+    psp_render_set_scale(scale);
+    fprintf(stderr, "config: resolusi %d\n", psp_render_scale());
+}
+
+/* L + R + Minus: simpan memori PSP ke dump.bin untuk mencari bug gambar. Isinya
+ * data game, jadi jangan dibagikan ke umum. */
+static void dump_memory(void) {
+    FILE *f = fopen(DIR "dump.bin", "wb");
+    if (!f) return;
+    fwrite(psp_mem.vram, 1, PSP_VRAM_SIZE, f);
+    fwrite(psp_mem.ram, 1, PSP_RAM_SIZE, f);
+    fclose(f);
+    fprintf(stderr, "dump: dump.bin, fb %08X stride %u fmt %d\n",
+            (unsigned)psp_display_framebuffer(), (unsigned)psp_display_stride(), psp_display_format());
+}
+
+/* Satu baris tiap ~5 detik: berapa frame per detik yang benar-benar tampil. */
+static void log_speed(void) {
+    static u64 since;
+    static unsigned frames;
+    const u64 now = armGetSystemTick();
+    if (!since) since = now;
+    frames++;
+    const u64 ms = armTicksToNs(now - since) / 1000000u;
+    if (ms >= 5000) {
+        fprintf(stderr, "perf: %.1f fps\n", frames * 1000.0 / (double)ms);
+        since = now;
+        frames = 0;
+    }
+}
 
 static void quit_game(void) {
     exit(0);                  /* vkp_shutdown lewat atexit */
@@ -65,8 +115,11 @@ static void frame(int stopped) {
     padUpdate(&g_pad);
     const u64 held = padGetButtons(&g_pad);
     if ((held & HidNpadButton_Plus) && (held & HidNpadButton_Minus)) quit_game();
+    const u64 combo = HidNpadButton_L | HidNpadButton_R | HidNpadButton_Minus;
+    if ((held & combo) == combo && (padGetButtonsDown(&g_pad) & combo)) dump_memory();
     feed_pad();
     vkp_present(stopped);
+    if (!stopped) log_speed();
 }
 
 static void on_vblank(void) { frame(0); }
@@ -127,6 +180,7 @@ int main(void) {
         psp_cpu.r[28] = 0x08DDDA30;   /* gp, dari module info */
         psp_cpu.r[29] = 0x09FFF000;
         psp_cpu.r[31] = 0;
+        load_config();
         consoleExit(NULL);            /* jendela dipakai Vulkan */
         if (vkp_init() != 0) {
             vkp_shutdown();

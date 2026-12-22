@@ -246,10 +246,91 @@ typedef struct {
     uint32_t pmask;
     int gouraud;
     int band, nbands;            /* draw only the rows this band owns */
+    int scale;                   /* 2 when fb is a high resolution copy */
+    uint8_t *gfb;                /* then: the guest buffer behind it */
+    int gfmt, gfbw;
 } raster;
 
 static inline int mine(const raster *s, int y) {
     return s->nbands <= 1 || (y / BAND_ROWS) % s->nbands == s->band;
+}
+
+/* ---- internal resolution ------------------------------------------------- */
+
+/* Above 1x, draws into display-sized buffers (stride 512) go to a larger copy
+ * kept beside VRAM. After each draw the guest buffer receives every second
+ * pixel of it, so whatever reads VRAM (textures, the CPU) still sees the
+ * picture at the PSP's size. Writes the CPU makes into VRAM are not copied
+ * the other way; the presenter shows them at 1x. */
+#define HI_W 512
+#define HI_H 272
+#define HI_TARGETS 4
+
+typedef struct { uint32_t addr; uint32_t *color; uint16_t *z; } hi_target;
+static hi_target g_hi[HI_TARGETS];
+static int g_scale = 1;
+
+void psp_render_set_scale(int scale) { g_scale = scale == 2 ? 2 : 1; }
+int psp_render_scale(void) { return g_scale; }
+
+static hi_target *hi_find(uint32_t addr) {
+    for (int i = 0; i < HI_TARGETS; i++)
+        if (g_hi[i].color && g_hi[i].addr == addr) return &g_hi[i];
+    return NULL;
+}
+
+static hi_target *hi_get(uint32_t addr, const uint8_t *guest, int fmt) {
+    hi_target *t = hi_find(addr);
+    if (t) return t;
+    for (int i = 0; i < HI_TARGETS && !t; i++)
+        if (!g_hi[i].color) t = &g_hi[i];
+    if (!t) return NULL;
+    const size_t n = (size_t)HI_W * HI_H * 4;
+    t->color = (uint32_t *)malloc(n * sizeof *t->color);
+    t->z = (uint16_t *)calloc(n, sizeof *t->z);
+    if (!t->color || !t->z) {
+        free(t->color); free(t->z);
+        t->color = NULL; t->z = NULL;
+        return NULL;
+    }
+    t->addr = addr;
+    for (int y = 0; y < HI_H * 2; y++)
+        for (int x = 0; x < HI_W * 2; x++) {
+            const size_t at = (size_t)(y / 2) * HI_W + (size_t)(x / 2);
+            t->color[(size_t)y * HI_W * 2 + x] =
+                fmt == 3 ? ((const uint32_t *)(const void *)guest)[at]
+                         : from16(((const uint16_t *)(const void *)guest)[at], fmt);
+        }
+    return t;
+}
+
+/* Point the raster at the high resolution copy of its target, if it has one. */
+static void hi_redirect(raster *s, uint32_t fbaddr) {
+    s->scale = 1;
+    if (g_scale != 2 || s->fbw != HI_W || s->y1 >= HI_H) return;
+    if (!range(fbaddr, HI_W * HI_H * (s->fbfmt == 3 ? 4u : 2u))) return;
+    hi_target *t = hi_get(fbaddr, s->fb, s->fbfmt);
+    if (!t) return;
+    s->gfb = s->fb; s->gfmt = s->fbfmt; s->gfbw = s->fbw;
+    s->scale = 2;
+    s->fb = (uint8_t *)t->color; s->fbfmt = 3; s->fbw = HI_W * 2;
+    if (s->zb) { s->zb = t->z; s->zbw = HI_W * 2; }
+    s->x0 *= 2; s->y0 *= 2;
+    s->x1 = s->x1 * 2 + 1; s->y1 = s->y1 * 2 + 1;
+}
+
+/* Copy the drawn area (high resolution pixels, far edge excluded) back. */
+static void hi_write_back(const raster *s, int x0, int y0, int x1, int y1) {
+    for (int y = (y0 + 1) / 2; y * 2 < y1; y++) {
+        const uint32_t *src = (const uint32_t *)(const void *)s->fb + (size_t)y * 2 * s->fbw;
+        if (s->gfmt == 3) {
+            uint32_t *d = (uint32_t *)(void *)s->gfb + (size_t)y * s->gfbw;
+            for (int x = (x0 + 1) / 2; x * 2 < x1; x++) d[x] = src[x * 2];
+        } else {
+            uint16_t *d = (uint16_t *)(void *)s->gfb + (size_t)y * s->gfbw;
+            for (int x = (x0 + 1) / 2; x * 2 < x1; x++) d[x] = to16(src[x * 2], s->gfmt);
+        }
+    }
 }
 
 static int setup(const psp_draw_state *st, raster *s) {
@@ -280,6 +361,7 @@ static int setup(const psp_draw_state *st, raster *s) {
         if (s->x1 >= s->zbw) s->x1 = s->zbw - 1;
     }
     if (!s->zb) s->ztest = s->zwrite = 0;
+    hi_redirect(s, fbaddr);
     s->gouraud = r[0x50] & 1;
     if (s->clear) return 1;
 
@@ -533,6 +615,148 @@ static void triangle(const raster *s, const psp_vertex *a, const psp_vertex *b, 
     }
 }
 
+/* ---- rectangles ---------------------------------------------------------- */
+
+/* Menus and 2D scenes are flat, screen-aligned rectangles (sprites, or two
+ * triangles). They need no edge tests, barycentrics or perspective divide, so
+ * they get their own loops; the per-pixel rules are those of pixel(). */
+typedef struct {
+    int x0, x1, y0, y1;          /* pixels, far edge excluded */
+    float u0, v0, du, dv, ox, oy;/* u = u0 + (x + 0.5 - ox) * du */
+    uint32_t col;
+    int z;
+} rect;
+
+static void clear_rect(const raster *s, const rect *q) {
+    const uint32_t keep = (s->ccolor ? 0 : 0x00FFFFFFu) | (s->calpha ? 0 : 0xFF000000u);
+    const uint16_t keep16 = keep ? to16(keep, s->fbfmt) : 0;
+    const uint16_t set16 = (uint16_t)(to16(q->col, s->fbfmt) & ~keep16);
+    for (int y = q->y0; y < q->y1; y++) {
+        if (!mine(s, y)) continue;
+        if (s->zwrite) {
+            uint16_t *zp = s->zb + y * s->zbw;
+            for (int x = q->x0; x < q->x1; x++) zp[x] = (uint16_t)q->z;
+        }
+        if (keep == 0xFFFFFFFFu) continue;
+        if (s->fbfmt == 3) {
+            uint32_t *p = (uint32_t *)(void *)s->fb + y * s->fbw;
+            for (int x = q->x0; x < q->x1; x++) p[x] = (p[x] & keep) | (q->col & ~keep);
+        } else {
+            uint16_t *p = (uint16_t *)(void *)s->fb + y * s->fbw;
+            if (!keep16) for (int x = q->x0; x < q->x1; x++) p[x] = set16;
+            else for (int x = q->x0; x < q->x1; x++) p[x] = (uint16_t)((p[x] & keep16) | set16);
+        }
+    }
+}
+
+static void fill_rect(const raster *s, const rect *q) {
+    if (q->x0 >= q->x1 || q->y0 >= q->y1) return;
+    if (s->clear) { clear_rect(s, q); return; }
+
+    const texture *t = s->tex;
+    /* Texels land one to one on pixels: filtering cannot change them. */
+    const float k = (float)s->scale;
+    const float ex = q->u0 - q->ox / k, ey = q->v0 - q->oy / k;
+    const int exact = t && q->du * k == 1.0f && q->dv * k == 1.0f && ex == floorf(ex) && ey == floorf(ey);
+    const int point = t && (exact || !s->linear);
+    /* White modulate passes the texel through. */
+    const int copy = t && s->tfunc == 0 && !s->dbl && (q->col | (s->talpha ? 0u : 0xFF000000u)) == 0xFFFFFFFFu;
+    /* Source alpha over (1 - source alpha), the usual 2D blend. */
+    const int over = s->blend && s->sfac == 2 && s->dfac == 3 && s->beq == 0;
+    const int du16 = (int)lrintf(q->du * 65536.0f);
+
+    for (int y = q->y0; y < q->y1; y++) {
+        if (!mine(s, y)) continue;
+        const float v = q->v0 + ((float)y + 0.5f - q->oy) * q->dv;
+        const uint32_t *row = NULL;
+        int64_t u16 = 0;
+        if (point) {
+            row = t->px + (size_t)wrap((int)floorf(v), t->h, s->clampv) * (size_t)t->w;
+            u16 = (int64_t)floor((double)(q->u0 + ((float)q->x0 + 0.5f - q->ox) * q->du) * 65536.0);
+        }
+        const uint16_t *zp = s->ztest ? s->zb + y * s->zbw : NULL;
+        uint16_t *zw = s->zwrite ? s->zb + y * s->zbw : NULL;
+        uint32_t *p32 = (uint32_t *)(void *)s->fb + y * s->fbw;
+        uint16_t *p16 = (uint16_t *)(void *)s->fb + y * s->fbw;
+
+        for (int x = q->x0; x < q->x1; x++, u16 += du16) {
+            if (zp && !compare(s->zfunc, q->z, zp[x])) continue;
+            uint32_t c = q->col;
+            if (t) {
+                const uint32_t tx = point ? row[wrap((int)(u16 >> 16), t->w, s->clampu)]
+                                          : sample(s, q->u0 + ((float)x + 0.5f - q->ox) * q->du, v);
+                c = !copy ? texfunc(s, tx, c) : s->talpha ? tx : (tx | 0xFF000000u);
+            }
+            if (s->atest && !compare(s->afunc, CA(c) & s->amask, s->aref)) continue;
+            if (zw) zw[x] = (uint16_t)q->z;
+            if (s->blend && !(over && CA(c) == 255)) {
+                const uint32_t dst = s->fbfmt == 3 ? p32[x] : from16(p16[x], s->fbfmt);
+                if (over) {
+                    const int a = CA(c), na = 255 - a;
+                    const int sf = a + (a >> 7), df = na + (na >> 7);
+                    c = rgba(((CR(c) * sf) >> 8) + ((CR(dst) * df) >> 8),
+                             ((CG(c) * sf) >> 8) + ((CG(dst) * df) >> 8),
+                             ((CB(c) * sf) >> 8) + ((CB(dst) * df) >> 8), a);
+                } else c = blend(s, c, dst);
+                if (s->pmask) c = (c & ~s->pmask) | (dst & s->pmask);
+            } else if (s->pmask) {
+                const uint32_t dst = s->fbfmt == 3 ? p32[x] : from16(p16[x], s->fbfmt);
+                c = (c & ~s->pmask) | (dst & s->pmask);
+            }
+            if (s->fbfmt == 3) p32[x] = c;
+            else p16[x] = to16(c, s->fbfmt);
+        }
+    }
+    g_pixels += (uint64_t)(q->x1 - q->x0) * (uint64_t)(q->y1 - q->y0);
+}
+
+/* Two triangles that are together one flat rectangle with an unrotated
+ * texture: draw it as such. Returns 0 to take the general path. */
+static int quad_as_rect(const raster *s, const psp_vertex *v) {
+    if (s->fog) return 0;
+    float x0 = v[0].x, x1 = x0, y0 = v[0].y, y1 = y0;
+    for (int i = 1; i < 6; i++) {
+        x0 = fminf(x0, v[i].x); x1 = fmaxf(x1, v[i].x);
+        y0 = fminf(y0, v[i].y); y1 = fmaxf(y1, v[i].y);
+        if (v[i].rgba != v[0].rgba || v[i].z != v[0].z || v[i].rhw != v[0].rhw) return 0;
+    }
+    if (!(x1 > x0 && y1 > y0 && x0 > -4096 && x1 < 4096 && y0 > -4096 && y1 < 4096)) return 0;
+    float u[2] = { 0, 0 }, vv[2] = { 0, 0 };
+    int seen = 0, mask[2] = { 0, 0 };
+    for (int i = 0; i < 6; i++) {
+        if ((v[i].x != x0 && v[i].x != x1) || (v[i].y != y0 && v[i].y != y1)) return 0;
+        const int cx = v[i].x == x1, cy = v[i].y == y1;
+        mask[i / 3] |= 1 << (cx | cy << 1);
+        if (seen & (1 << cx)) { if (u[cx] != v[i].u) return 0; }
+        else { u[cx] = v[i].u; seen |= 1 << cx; }
+        if (seen & (4 << cy)) { if (vv[cy] != v[i].v) return 0; }
+        else { vv[cy] = v[i].v; seen |= 4 << cy; }
+    }
+    /* Each triangle has three corners, and they leave out opposite ones. */
+    int missing[2];
+    for (int k = 0; k < 2; k++) {
+        int m = 15 & ~mask[k];
+        if (!m || (m & (m - 1))) return 0;
+        missing[k] = m == 1 ? 0 : m == 2 ? 1 : m == 4 ? 2 : 3;
+    }
+    if ((missing[0] ^ missing[1]) != 3) return 0;
+
+    rect q;
+    q.x0 = (sub(x0) + 7) >> 4; q.x1 = (sub(x1) + 7) >> 4;
+    q.y0 = (sub(y0) + 7) >> 4; q.y1 = (sub(y1) + 7) >> 4;
+    if (q.x0 < s->x0) q.x0 = s->x0;
+    if (q.y0 < s->y0) q.y0 = s->y0;
+    if (q.x1 > s->x1 + 1) q.x1 = s->x1 + 1;
+    if (q.y1 > s->y1 + 1) q.y1 = s->y1 + 1;
+    q.ox = x0; q.oy = y0; q.u0 = u[0]; q.v0 = vv[0];
+    q.du = (u[1] - u[0]) / (x1 - x0); q.dv = (vv[1] - vv[0]) / (y1 - y0);
+    q.col = v[0].rgba;
+    q.z = (int)(v[0].z + 0.5f);
+    if (q.z < 0) q.z = 0; else if (q.z > 65535) q.z = 65535;
+    fill_rect(s, &q);
+    return 1;
+}
+
 /* Two opposite corners of a rectangle; colour, depth and fog come from the
  * second. The far edge is exclusive so adjacent sprites tile. */
 static void sprite(const raster *s, const psp_vertex *a, const psp_vertex *b) {
@@ -552,11 +776,18 @@ static void sprite(const raster *s, const psp_vertex *a, const psp_vertex *b) {
     if (y0 < s->y0) y0 = s->y0;
     if (x1 > s->x1 + 1) x1 = s->x1 + 1;
     if (y1 > s->y1 + 1) y1 = s->y1 + 1;
+    int z = (int)b->z;
+    if (z < 0) z = 0; else if (z > 65535) z = 65535;
+    if (!s->fog || s->clear) {
+        const rect q = { x0, x1, y0, y1, a->u, a->v, du, dv, fx0, fy0, b->rgba, z };
+        fill_rect(s, &q);
+        return;
+    }
     for (int y = y0; y < y1; y++) {
         if (!mine(s, y)) continue;
         float v = a->v + ((float)y + 0.5f - fy0) * dv;
         for (int x = x0; x < x1; x++)
-            pixel(s, x, y, (int)b->z, a->u + ((float)x + 0.5f - fx0) * du, v, b->rgba, b->fog);
+            pixel(s, x, y, z, a->u + ((float)x + 0.5f - fx0) * du, v, b->rgba, b->fog);
     }
 }
 
@@ -601,7 +832,10 @@ static void draw_prims(const raster *s, int prim, const psp_vertex *v, int count
     if (prim == PSP_PRIM_SPRITES)
         for (int i = 0; i + 1 < count; i += 2) sprite(s, &v[i], &v[i + 1]);
     else
-        for (int i = 0; i + 2 < count; i += 3) triangle(s, &v[i], &v[i + 1], &v[i + 2]);
+        for (int i = 0; i + 2 < count; i += 3) {
+            if (i + 5 < count && quad_as_rect(s, &v[i])) { i += 3; continue; }
+            triangle(s, &v[i], &v[i + 1], &v[i + 2]);
+        }
 }
 
 typedef struct { raster s; int prim, count; const psp_vertex *v; } band_job;
@@ -632,14 +866,79 @@ static int worth_splitting(const raster *s, int prim, const psp_vertex *v, int c
     return 0;
 }
 
-static void sw_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int count) {
-    band_job j;
-    if (!setup(st, &j.s)) return;
-    describe(st, &j.s, prim, v, count);
-    if (g_bands > 1 && worth_splitting(&j.s, prim, v, count)) {
-        j.prim = prim; j.v = v; j.count = count;
+static void rasterize(const raster *s, int prim, const psp_vertex *v, int count) {
+    if (g_bands > 1 && worth_splitting(s, prim, v, count)) {
+        band_job j;
+        j.s = *s; j.prim = prim; j.v = v; j.count = count;
         g_run(run_band, &j);
-    } else draw_prims(&j.s, prim, v, count);
+    } else draw_prims(s, prim, v, count);
+}
+
+static void sw_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int count) {
+    raster s;
+    if (!setup(st, &s)) return;
+    describe(st, &s, prim, v, count);
+    if (s.scale == 1) { rasterize(&s, prim, v, count); return; }
+
+    static psp_vertex *big;
+    static int cap;
+    if (count <= 0) return;
+    if (count > cap) {
+        psp_vertex *n = (psp_vertex *)realloc(big, (size_t)count * sizeof *n);
+        if (!n) return;
+        big = n; cap = count;
+    }
+    float lx = 1e9f, ly = 1e9f, hx = -1e9f, hy = -1e9f;
+    for (int i = 0; i < count; i++) {
+        big[i] = v[i];
+        big[i].x *= 2.0f; big[i].y *= 2.0f;
+        lx = fminf(lx, big[i].x); hx = fmaxf(hx, big[i].x);
+        ly = fminf(ly, big[i].y); hy = fmaxf(hy, big[i].y);
+    }
+    rasterize(&s, prim, big, count);
+    lx = fmaxf(lx - 1.0f, (float)s.x0); hx = fminf(hx + 1.0f, (float)s.x1 + 1);
+    ly = fmaxf(ly - 1.0f, (float)s.y0); hy = fminf(hy + 1.0f, (float)s.y1 + 1);
+    if (hx > lx && hy > ly) hi_write_back(&s, (int)lx, (int)ly, (int)ceilf(hx), (int)ceilf(hy));
+}
+
+/* The front buffer as RGBA8, (480 * scale) x (272 * scale), alpha full. */
+static inline uint32_t opaque_of(uint32_t p, int fmt) {
+    return (fmt == 3 ? p : from16(p, fmt)) | 0xFF000000u;
+}
+
+int psp_render_read_display(uint32_t *out, uint32_t base, uint32_t stride, int fmt) {
+    if (!base || !stride || stride > 2048) return 0;
+    const uint32_t addr = PSP_VRAM_BASE | (base & (PSP_VRAM_SIZE - 1) & ~15u);
+    const uint32_t in_vram = (base & 0x1F000000u) == PSP_VRAM_BASE ? addr : base;
+    const uint32_t bpp = fmt == 3 ? 4u : 2u;
+    const uint8_t *src = range(in_vram, (stride * 271u + 480u) * bpp);
+    if (!src) return 0;
+    const hi_target *t = g_scale == 2 && stride == HI_W ? hi_find(in_vram) : NULL;
+    const int k = g_scale, w = 480 * k;
+
+    for (int y = 0; y < 272; y++) {
+        const uint32_t *s32 = (const uint32_t *)(const void *)src + (size_t)y * stride;
+        const uint16_t *s16 = (const uint16_t *)(const void *)src + (size_t)y * stride;
+        uint32_t *d = out + (size_t)y * k * w;
+        if (k == 1) {
+            if (fmt == 3) for (int x = 0; x < 480; x++) d[x] = s32[x] | 0xFF000000u;
+            else for (int x = 0; x < 480; x++) d[x] = opaque_of(s16[x], fmt);
+            continue;
+        }
+        const uint32_t *h0 = t ? t->color + (size_t)y * 2 * HI_W * 2 : NULL;
+        const uint32_t *h1 = t ? h0 + HI_W * 2 : NULL;
+        for (int x = 0; x < 480; x++) {
+            const uint32_t g = fmt == 3 ? s32[x] : s16[x];
+            /* Still what the draws left there: show the fine pixels. */
+            if (t && g == (fmt == 3 ? h0[2 * x] : (uint32_t)to16(h0[2 * x], fmt))) {
+                d[2 * x] = h0[2 * x] | 0xFF000000u; d[2 * x + 1] = h0[2 * x + 1] | 0xFF000000u;
+                d[w + 2 * x] = h1[2 * x] | 0xFF000000u; d[w + 2 * x + 1] = h1[2 * x + 1] | 0xFF000000u;
+            } else {
+                d[2 * x] = d[2 * x + 1] = d[w + 2 * x] = d[w + 2 * x + 1] = opaque_of(g, fmt);
+            }
+        }
+    }
+    return 1;
 }
 
 const psp_render_backend psp_render_software = { "software", sw_init, sw_shutdown, sw_draw };

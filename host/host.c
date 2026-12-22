@@ -1,3 +1,4 @@
+#include <psprecomp/render.h>
 #include <psprecomp/cpu.h>
 #include <psprecomp/mem.h>
 #include <psprecomp/hle.h>
@@ -12,6 +13,22 @@ void psp_set_vblank_hook(void (*fn)(void));
 void psp_threadman_dump(FILE *out);
 void psp_ge_dump_stats(FILE *out);
 int  psp_display_capture(const char *path);
+uint32_t psp_display_framebuffer(void);
+uint32_t psp_display_stride(void);
+int      psp_display_format(void);
+
+/* DSW_SCALE=2: render at 2x and capture what the Switch would show. */
+static void capture(const char *path) {
+    if (psp_render_scale() == 1) { psp_display_capture(path); return; }
+    static uint32_t img[960 * 544];
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    if (psp_render_read_display(img, psp_display_framebuffer(), psp_display_stride(), psp_display_format())) {
+        fprintf(f, "P6\n960 544\n255\n");
+        for (int i = 0; i < 960 * 544; i++) fwrite(&img[i], 1, 3, f);
+    }
+    fclose(f);
+}
 /* DSW_DUMP=n: setelah n vblank, cetak status semua thread lalu berhenti. */
 static long g_dump_after, g_vblanks;
 static void on_vblank(void) {
@@ -31,7 +48,7 @@ static void on_vblank(void) {
     const char *ev = getenv("DSW_EVERY");
     if (ev && g_vblanks % atol(ev) == 0) {
         char name[64]; snprintf(name, sizeof name, "shot_%05ld.ppm", g_vblanks);
-        psp_display_capture(name);
+        capture(name);
     }
     if (g_vblanks == g_dump_after) {
         psp_threadman_dump(stderr);
@@ -89,6 +106,7 @@ int main(int argc, char **argv) {
     }
     if (getenv("DSW_DUMP")) { g_dump_after = atol(getenv("DSW_DUMP")); psp_set_vblank_hook(on_vblank); }
     psp_dispatch(0x08806480);
+    if (getenv("DSW_SCALE")) psp_render_set_scale(atoi(getenv("DSW_SCALE")));
     if (!getenv("DSW_SERIAL")) rpool_start();
     if (getenv("DSW_REALTIME")) psp_threadman_set_realtime(1);
     psp_threadman_run();

@@ -2,12 +2,9 @@
 #include "vk_present.h"
 
 #include <mesabo2/mesabo2.h>
-#include <psprecomp/mem.h>
+#include <psprecomp/render.h>
 #include <stdio.h>
 #include <string.h>
-
-#define W 480
-#define H 272
 
 uint32_t psp_display_framebuffer(void);
 uint32_t psp_display_stride(void);
@@ -39,7 +36,11 @@ static int allocate(const VkMemoryRequirements *r, VkMemoryPropertyFlags want, V
     return -1;
 }
 
+static int W = 480, H = 272;      /* ukuran gambar: 480x272 dikali resolusi */
+
 int vkp_init(void) {
+    W = 480 * psp_render_scale();
+    H = 272 * psp_render_scale();
     mesabo2_prepare();
     MesaBo2Config cfg;
     memset(&cfg, 0, sizeof cfg);
@@ -82,26 +83,6 @@ int vkp_init(void) {
     return 0;
 }
 
-/* Salin front buffer PSP ke RGBA8. Alpha dipaksa penuh. */
-static int read_framebuffer(uint8_t *out) {
-    const uint32_t base = psp_display_framebuffer(), stride = psp_display_stride();
-    const int fmt = psp_display_format(), bpp = fmt == 3 ? 4 : 2;
-    if (!base || !stride) return 0;
-    for (int y = 0; y < H; y++) {
-        for (int x = 0; x < W; x++, out += 4) {
-            const uint32_t at = base + (y * stride + x) * bpp;
-            const uint32_t p = bpp == 4 ? psp_read32(at) : psp_read16(at);
-            uint32_t r, g, b;
-            if (fmt == 3) { r = p & 255; g = (p >> 8) & 255; b = (p >> 16) & 255; }
-            else if (fmt == 0) { r = (p & 31) << 3; g = ((p >> 5) & 63) << 2; b = ((p >> 11) & 31) << 3; }
-            else if (fmt == 1) { r = (p & 31) << 3; g = ((p >> 5) & 31) << 3; b = ((p >> 10) & 31) << 3; }
-            else { r = (p & 15) * 17; g = ((p >> 4) & 15) * 17; b = ((p >> 8) & 15) * 17; }
-            out[0] = (uint8_t)r; out[1] = (uint8_t)g; out[2] = (uint8_t)b; out[3] = 255;
-        }
-    }
-    return 1;
-}
-
 static void image_layout(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
                          VkAccessFlags src, VkAccessFlags dst) {
     VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = src,
@@ -118,7 +99,8 @@ void vkp_present(int stopped) {
     if (mesabo2_begin_frame(&ctx, &f) != 0) return;
     mesabo2_transition(&ctx, &f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     const int s = (int)f.frame_slot;
-    if (stopped || !read_framebuffer(slot[s].mapped)) {
+    if (stopped || !psp_render_read_display((uint32_t *)(void *)slot[s].mapped, psp_display_framebuffer(),
+                                            psp_display_stride(), psp_display_format())) {
         mesabo2_clear(&ctx, &f, stopped ? 0.35f : 0.0f, 0.0f, stopped ? 0.0f : 0.25f, 1.0f);
     } else {
         image_layout(f.cmd, slot[s].image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
