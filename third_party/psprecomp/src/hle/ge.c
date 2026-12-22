@@ -175,6 +175,10 @@ static void ge_report(void) {
             (unsigned long long)g_ge.lists, g_hist[GE_CALL], g_hist[GE_JUMP], g_hist[GE_SIGNAL],
             g_hist[0x1E], g_hist[0xA0], g_hist[0xC4], g_hist[GE_BEZIER], g_hist[GE_SPLINE],
             (unsigned long long)g_st.unsupported);
+    if (printed == 3 || printed == 8) {      /* who is waiting on what */
+        psp_threadman_dump(stderr);
+        psp_sas_report(stderr);
+    }
 }
 
 static void run_list(ge_queue *q) {

@@ -319,6 +319,11 @@ static void hle_SetVoicePCM(void) {
     if (!v) { psp_ret(SCE_KERNEL_ERROR_ERROR); return; }
     const uint32_t samples = psp_arg(3);
     const int32_t  loop = (int32_t)psp_arg(4);
+    static int n;
+    if (n < 40) {
+        n++;
+        fprintf(stderr, "sas: pcm voice %u at %08X, %u samples, loop %d\n", psp_arg(1), psp_arg(2), samples, loop);
+    }
     hle_SetVoice();                      /* same reset of the play position */
     v->pcm = 1;
     v->vag_size = samples < 0x10000 ? samples * 2 : 0;
@@ -431,6 +436,12 @@ static void hle_SetKeyOn(void) {
         fprintf(stderr, "[sas] %.3f s voice %d keyon: sample 0x%08X, %u bytes, pitch 0x%X, loop %d, vol %d/%d\n",
                 (double)psp_time_usec() / 1e6, (int)(v - g_voice), v->vag_addr, v->vag_size, v->pitch, v->loop,
                 (int)v->vol_l, (int)v->vol_r);
+    static int keys;
+    if (keys < 60) {
+        keys++;
+        fprintf(stderr, "sas: keyon voice %d %s %08X %u bytes loop %d\n", (int)(v - g_voice),
+                v->pcm ? "pcm" : "vag", v->vag_addr, v->vag_size, v->loop);
+    }
     v->playing = 1;
     v->ended = 0;
     v->paused = 0;

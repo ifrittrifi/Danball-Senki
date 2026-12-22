@@ -394,6 +394,17 @@ static int32_t do_read(io_file *h, uint32_t dst, uint32_t size) {
     }
     if (rlog && h->disc && got) fprintf(rlog, "%llu %lld %zu\n", (unsigned long long)psp_display_vblanks(),
                                         (long long)pos, got);
+    if (h->disc) {                       /* console log: what the game loads */
+        static int n;
+        if (n < 400) {
+            uint8_t b[8] = { 0 };
+            memcpy(b, tmp, got < 8 ? got : 8);
+            n++;
+            fprintf(stderr, "io: read fd%d pos %lld want %u got %zu -> %08X [%02X%02X%02X%02X %02X%02X%02X%02X]\n",
+                    (int)(h - g_file) + 3, (long long)(pos - h->base), size, got, dst,
+                    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+        }
+    }
     if (got && psp_mem_write_block(dst, tmp, (uint32_t)got) != 0)
         for (size_t i = 0; i < got; i++) psp_write8(dst + (uint32_t)i, tmp[i]);
     free(tmp);
@@ -448,6 +459,24 @@ static void hle_Rename(void) {
     map_path(a, ha, sizeof ha);
     map_path(b, hb, sizeof hb);
     psp_ret(rename(ha, hb) == 0 ? 0 : 0x80010002);
+}
+
+/* sceIoIoctl(fd, cmd, in, inlen, out, outlen) on a disc file: the queries
+ * streaming libraries use. Anything else is accepted, and logged. */
+static void hle_Ioctl(void) {
+    io_file *h = fd_arg();
+    const uint32_t cmd = psp_arg(1), out = psp_arg(4), outlen = psp_arg(5);
+    static int n;
+    if (n < 40) { n++; fprintf(stderr, "io: ioctl fd%d cmd %08X in %u out %u\n", (int)psp_arg(0), cmd, psp_arg(3), outlen); }
+    if (h && h->disc && h->size >= 0 && out) {
+        if (cmd == 0x01020006 && outlen >= 4) {          /* first sector */
+            psp_write32(out, (uint32_t)((h->base - g_disc_base) / 2048));
+        } else if (cmd == 0x01020007 && outlen >= 8) {   /* size in bytes */
+            psp_write32(out, (uint32_t)h->size);
+            psp_write32(out + 4, (uint32_t)((uint64_t)h->size >> 32));
+        }
+    }
+    psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
 /* ---- directories --------------------------------------------------------- */
@@ -612,6 +641,7 @@ static void hle_Getstat(void) {
 }
 
 void psp_io_register(void) {
+    psp_hle_register(0x63632449, "IoFileMgrForUser", "sceIoIoctl",  hle_Ioctl);
     psp_hle_register(0x109F50BC, "IoFileMgrForUser", "sceIoOpen",   hle_Open);
     psp_hle_register(0x810C4BC3, "IoFileMgrForUser", "sceIoClose",  hle_Close);
     psp_hle_register(0x6A638D83, "IoFileMgrForUser", "sceIoRead",   hle_Read);

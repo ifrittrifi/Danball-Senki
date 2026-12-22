@@ -177,6 +177,18 @@ static void audio_submit(int ch, uint32_t buf, uint32_t frames, int mono, int vo
         pcm[i * 2]     = (int16_t)psp_read16(a);
         pcm[i * 2 + 1] = mono ? pcm[i * 2] : (int16_t)psp_read16(a + 2);
     }
+    /* Console log: a stream that stops being refilled repeats the same few
+     * buffers, so count how many of them match one of the last eight. */
+    static struct { uint32_t n, repeats, last[8]; } st[9];
+    if (ch >= 0 && ch < 9) {
+        uint32_t h = 2166136261u, loud = 0;
+        for (uint32_t i = 0; i < frames * 2; i++) { h = (h ^ (uint16_t)pcm[i]) * 16777619u; loud |= (pcm[i] != 0); }
+        for (int k = 0; loud && k < 8; k++) if (st[ch].last[k] == h) { st[ch].repeats++; break; }
+        st[ch].last[st[ch].n & 7] = loud ? h : 0;
+        if (++st[ch].n % 512 == 1 && st[ch].n < 512 * 24)
+            fprintf(stderr, "audio: ch %d buffer %u (%u sampel) di %08X, ulangan %u, vol %X/%X, %s\n",
+                    ch, st[ch].n, frames, buf, st[ch].repeats, voll, volr, loud ? "bersuara" : "hening");
+    }
     g_audio_sink(ch, pcm, (int)frames, voll, volr);
 }
 
@@ -702,7 +714,6 @@ void psp_misc_register(void) {
     psp_hle_register(0x6AD345D7, "UtilsForUser", "sceKernelSetGPO",                 hle_ok);
     psp_hle_register(0x04B7766E, "scePower", "scePowerRegisterCallback",        hle_scePowerRegisterCallback);
     psp_hle_register(0x55F4717D, "IoFileMgrForUser", "sceIoChdir",              hle_ok);
-    psp_hle_register(0x63632449, "IoFileMgrForUser", "sceIoIoctl",              hle_ok);
 
     psp_hle_register(0x092968F4, "Kernel_Library", "sceKernelCpuSuspendIntr", hle_CpuSuspendIntr);
     psp_hle_register(0x5F10D406, "Kernel_Library", "sceKernelCpuResumeIntr",  hle_CpuResumeIntr);
