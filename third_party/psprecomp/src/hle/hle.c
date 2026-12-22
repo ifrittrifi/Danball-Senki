@@ -161,7 +161,15 @@ void psp_hle_call(uint32_t nid) {
      * advisory (version reporting, profiling hooks) and a game will run past
      * them happily. One that genuinely needed the result will fail visibly
      * soon after, with this line already in the log. */
-    fprintf(stderr, "psprecomp: unimplemented firmware call 0x%08X\n", nid);
+    /* Sekali per NID: log di Switch ditulis langsung ke SD card. */
+    static uint32_t seen[128];
+    static int nseen;
+    int k = 0;
+    while (k < nseen && seen[k] != nid) k++;
+    if (k == nseen) {
+        if (nseen < 128) seen[nseen++] = nid;
+        fprintf(stderr, "psprecomp: unimplemented firmware call 0x%08X\n", nid);
+    }
     psp_ret(0);
 }
 

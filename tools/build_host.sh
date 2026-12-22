@@ -12,5 +12,6 @@ for f in generated/*.c generated/ovl/*.c; do
     echo "gcc $CF -c $f -o out/obj/$(basename "$f" .c).o"
 done | xargs -P"${JOBS:-$(nproc)}" -I{} sh -c '{}'
 gcc -O1 -I$P/include -c host/host.c -o out/host.o
-gcc out/host.o out/obj/*.o out/psprecomp/libpsprecomp.a -lm -lpthread -o out/dswhost
+gcc -O1 -I$P/include -c game/hooks.c -o out/hooks.o
+gcc out/host.o out/hooks.o out/obj/*.o out/psprecomp/libpsprecomp.a -lm -lpthread -o out/dswhost
 echo "jadi: out/dswhost"

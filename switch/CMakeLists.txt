@@ -7,9 +7,11 @@ include(${MESABO2_ROOT}/cmake/MesaBO2Switch.cmake)
 get_filename_component(ROOT ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 set(P ${ROOT}/third_party/psprecomp)
 file(GLOB GENERATED ${ROOT}/generated/*.c ${ROOT}/generated/ovl/*.c)
+include(${CMAKE_CURRENT_LIST_DIR}/apply_hooks.cmake)
+apply_hooks(GENERATED ${ROOT}/tools/hooks.txt ${CMAKE_CURRENT_BINARY_DIR}/hooked)
 
 add_executable(Danball-Senki
-    main.c vk_present.c
+    main.c vk_present.c ${ROOT}/game/hooks.c
     ${P}/src/cpu.c ${P}/src/mem.c ${P}/src/dispatch.c ${P}/src/ovl.c ${P}/src/ctors.c ${P}/src/render.c ${P}/src/ge_xform.c ${P}/src/vfpu.c
     ${P}/src/hle/hle.c ${P}/src/hle/sysmem.c ${P}/src/hle/threadman.c ${P}/src/hle/display.c
     ${P}/src/hle/ge.c ${P}/src/hle/sascore.c ${P}/src/hle/iofilemgr.c ${P}/src/hle/misc.c

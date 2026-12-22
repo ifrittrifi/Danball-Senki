@@ -1,0 +1,2 @@
+# alamat nama   -- fungsi game yang diganti (game/hooks.c)
+0881A6BC movie_play

@@ -197,6 +197,16 @@ static void hle_Output(void) {
     psp_ret(n);
 }
 
+/* sceAudioOutput2*: one stereo channel. Blocking is what paces the mixer. */
+static uint32_t g_output2_samples = 1024;
+static void hle_Output2Reserve(void) { g_output2_samples = psp_arg(0); psp_ret(0); }
+static void hle_Output2Release(void) { psp_ret(0); }
+static void hle_Output2Blocking(void) {
+    g_audio_blocks++;
+    psp_thread_sleep_usec((uint64_t)g_output2_samples * 1000000ull / 44100ull);
+    psp_ret(g_output2_samples);
+}
+
 /* Zero remaining means "ready for more", so a game's audio loop keeps going. */
 static void hle_GetChannelRestLength(void) { psp_ret(0); }
 
@@ -705,7 +715,11 @@ void psp_misc_register(void) {
 
     psp_hle_register(0x5EC81C55, "sceAudio", "sceAudioChReserve",            hle_ChReserve);
     psp_hle_register(0x6FC46853, "sceAudio", "sceAudioChRelease",            hle_ChRelease);
+    psp_hle_register(0x34B9FA9E, "UtilsForUser", "sceKernelDcacheWritebackInvalidateRange", hle_ok);
     psp_hle_register(0x136CAF51, "sceAudio", "sceAudioOutputBlocking",       hle_Output);
+    psp_hle_register(0x01562BA3, "sceAudio", "sceAudioOutput2Reserve",        hle_Output2Reserve);
+    psp_hle_register(0x43196845, "sceAudio", "sceAudioOutput2Release",        hle_Output2Release);
+    psp_hle_register(0x2D53F36E, "sceAudio", "sceAudioOutput2OutputBlocking", hle_Output2Blocking);
     psp_hle_register(0x13F592BC, "sceAudio", "sceAudioOutputPannedBlocking", hle_Output);
     psp_hle_register(0xE2D56B2D, "sceAudio", "sceAudioOutputPanned",         hle_Output);
     psp_hle_register(0xB011922F, "sceAudio", "sceAudioGetChannelRestLength", hle_GetChannelRestLength);
