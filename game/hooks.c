@@ -11,7 +11,12 @@
 static void movie_skip(void) {
     static int told;
     if (!told) { told = 1; fprintf(stderr, "video: dilewati (belum ada decoder)\n"); }
-    psp_write32(psp_cpu.r[PSP_REG_A0] + 1104, 0x20);
+    uint32_t movie = psp_cpu.r[PSP_REG_A0];
+    psp_write32(movie + 1104, 0x20);
+    /* Adegan cerita di lapangan menunggu frame berjalan > 0 (088B877C), lalu
+     * tanda "tamat" ini (0881A688). */
+    psp_write32(movie + 1112, 1);
+    psp_write8(movie + 1268, (uint8_t)(psp_read8(movie + 1268) | 2));
     psp_cpu.r[PSP_REG_V0] = 1;
 }
 
