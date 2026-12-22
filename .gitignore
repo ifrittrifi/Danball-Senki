@@ -12,3 +12,5 @@ disc_root/
 *_funcs*.c
 *_funcs*.h
 *_imports.c
+# Hasil terjemahan: hanya untuk repo privat ini
+!generated/*

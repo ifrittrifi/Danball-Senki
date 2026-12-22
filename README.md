@@ -3,7 +3,9 @@
 Upaya port homebrew **Danball Senki W** (PSP, NPJH50618, disc 1.02) dengan rekompilasi statis.
 **Belum bisa dimainkan dan belum ada `.nro`.**
 
-Repo ini tidak berisi file, data, atau kode game. Kamu harus memakai salinan milikmu sendiri.
+**Repo ini harus tetap privat.** Folder `generated/` berisi kode hasil terjemahan dari game, jadi
+jangan dibagikan atau dijadikan publik (riwayat git juga menyimpannya). File game asli (ISO, EBOOT)
+tidak disertakan.
 
 ## Status
 
@@ -15,19 +17,19 @@ Repo ini tidak berisi file, data, atau kode game. Kamu harus memakai salinan mil
 
 ## Workflow
 
-- **linux**: build recompiler, jalankan tes.
-- **switch**: cek bahwa runtime bisa dikompilasi dengan devkitA64.
+Tidak ada build otomatis. Jalankan manual dari tab **Actions > build > Run workflow**. Isinya hanya
+tes recompiler (Linux) dan cek kompilasi runtime (devkitA64); game belum dibangun di sana.
 
-Workflow sengaja tidak membangun gamenya: hasil build mengandung kode game, dan artifact di repo
-publik bisa diunduh orang lain.
+## Build sendiri
 
-## Build lokal
+Perlu Linux, gcc, cmake, dan python3:
 
-Perlu Linux, gcc, cmake, python3, dan `EBOOT.BIN` milikmu yang sudah didekripsi
-(misalnya dengan [pspdecrypt](https://github.com/John-K/pspdecrypt)):
-
-    tools/build_host.sh /path/EBOOT.elf
+    tools/build_host.sh
     mkdir -p disc_root && out/dswhost /path/EBOOT.elf
+
+`EBOOT.elf` (EBOOT milikmu yang sudah didekripsi, misalnya dengan
+[pspdecrypt](https://github.com/John-K/pspdecrypt)) tetap diperlukan saat dijalankan karena data
+game dimuat dari situ.
 
 ## Kredit dan lisensi
 
