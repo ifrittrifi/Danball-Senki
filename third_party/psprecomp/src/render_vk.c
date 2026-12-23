@@ -767,6 +767,21 @@ static void cache_keep(uint64_t hash, uint32_t shape, const uint32_t *px, size_t
     }
 }
 
+/* Filter dibagi rata per baris ke core penggambar CPU, yang menganggur di mode GPU. */
+void psp_render_parallel(void (*job)(void *, int, int), void *ctx);
+typedef struct { const uint32_t *src; uint32_t *dst; int w, h; } scale_job;
+
+static void scale_band(void *ctx, int band, int bands) {
+    const scale_job *j = ctx;
+    tf_scale2x_rows(j->src, j->w, j->h, j->dst, j->h * band / bands, j->h * (band + 1) / bands);
+}
+
+static void scale2x(const uint32_t *src, int w, int h, uint32_t *dst) {
+    scale_job j = { src, dst, w, h };
+    if (w * h < 2048) tf_scale2x(src, w, h, dst);    /* terlalu kecil untuk membangunkan core lain */
+    else psp_render_parallel(scale_band, &j);
+}
+
 /* Perbesar tekstur ke s kali lalu unggah. Bila filter tidak kebagian jatah, pikselnya
  * hanya digandakan (murah) dan gen dibiarkan, supaya difilter di frame berikutnya. */
 static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
@@ -799,7 +814,7 @@ static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
         clock_gettime(CLOCK_MONOTONIC, &a);
         const uint32_t *px = ti->px;
         for (int k = 1, n = 0; k < s; k *= 2, n ^= 1) {
-            tf_scale2x(px, ti->w * k, ti->h * k, g_up[n]);
+            scale2x(px, ti->w * k, ti->h * k, g_up[n]);
             px = g_up[n];
         }
         clock_gettime(CLOCK_MONOTONIC, &b);

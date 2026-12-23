@@ -37,9 +37,9 @@ static inline uint32_t tf_at(const uint32_t *p, int w, int h, int x, int y) {
 /* dst berukuran 2w x 2h. Tiap sudut piksel E diperiksa: bila ada garis miring yang
  * memotong sudut itu, sudutnya dicampur dengan warna di seberang garis. Ditulis untuk
  * sudut kanan bawah; sudut lain memakai tetangga yang sama setelah diputar. */
-static void tf_scale2x(const uint32_t *src, int w, int h, uint32_t *dst) {
+static void tf_scale2x_rows(const uint32_t *src, int w, int h, uint32_t *dst, int y0, int y1) {
     static const int corner[4] = { 3, 2, 0, 1 };      /* putaran 0..3 -> posisi keluaran */
-    for (int y = 0; y < h; y++) {
+    for (int y = y0; y < y1; y++) {
         for (int x = 0; x < w; x++) {
             const uint32_t e = src[(size_t)y * (size_t)w + (size_t)x];
             uint32_t q[4] = { e, e, e, e };
@@ -69,5 +69,8 @@ static void tf_scale2x(const uint32_t *src, int w, int h, uint32_t *dst) {
             o[2 * w] = q[2]; o[2 * w + 1] = q[3];
         }
     }
+}
+static inline void tf_scale2x(const uint32_t *src, int w, int h, uint32_t *dst) {
+    tf_scale2x_rows(src, w, h, dst, 0, h);
 }
 #endif

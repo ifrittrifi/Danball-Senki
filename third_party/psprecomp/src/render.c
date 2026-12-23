@@ -21,6 +21,10 @@ void psp_render_set_pool(int bands, void (*run)(void (*)(void *, int, int), void
     g_bands = run && bands > 1 ? bands : 1;
     g_run = run;
 }
+void psp_render_parallel(void (*job)(void *, int, int), void *ctx) {
+    if (g_run) g_run(job, ctx);
+    else job(ctx, 0, 1);
+}
 #define BAND_ROWS 4
 uint64_t psp_render_pixels(void) { return g_pixels; }
 void     psp_render_reset_pixels(void) { g_pixels = 0; }
