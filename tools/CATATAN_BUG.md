@@ -64,3 +64,26 @@ Status: **selesai** (ada bukti), **selesai, belum diuji di perangkat**, atau **t
 
 ### Berat di resolusi 3
 - Terbuka. Butuh log baris `beban:` dengan cheat mati.
+
+## Hasil pemeriksaan statis seluruh teks ISO (2026-12-23)
+
+Lolos: dekompresi chunk SLZ tipe 2, ukuran ITOC, offset tabel, kode kontrol, jumlah
+halaman, maks 112 huruf tampil per pesan (kotak min 133), 115 token (parser 512).
+1.240 pesan lewat 80 huruf, jadi perbaikan kapasitas wajib aktif.
+
+### Terjemahan sama untuk teks berbeda (terbuka)
+- Penyebab: kunci `sha1` menyamakan semua kanji tanpa furigana menjadi satu tanda.
+- Dampak: 15 kunci, sekitar 600 pesan; angka, nomor ronde, dan tanda ya/tidak hilang.
+- Solusi: kunci per (file, id) atau tambah sidik bitmap kanji untuk pesan tersebut.
+
+### Enam chunk bertabel glyph lama 271 (terbuka, prioritas rendah)
+- psp_ins 12600:2, 49214:14, 52625:2 (terjemahannya salah dekode), 49107:8,
+  52630:2, 55946:2. Belum dipastikan dipakai game.
+
+### Belum diterjemahkan
+- 43 pesan DMR. Teks guide lapangan dan Seeker board yang masih Jepang belum
+  ditemukan sumbernya; chunk SLZ tipe 1/3 (termasuk skrip -ECS) belum bisa dibuka.
+
+### Risiko yang perlu diuji di layar
+- Nama item sampai 27 huruf (asli 8-10) bisa tumpang tindih.
+- 830 pesan punya baris per halaman lebih banyak dari aslinya.
