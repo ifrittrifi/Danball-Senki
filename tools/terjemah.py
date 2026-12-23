@@ -110,7 +110,7 @@ def buka_slz(src):
 
 
 HIRA=rng('ぁ','ん','ゎゐゑ')
-def dec(b):
+def dec(b, pisah=""):
     s=''; i=0; furi=None
     while i<len(b):
         c=b[i]
@@ -121,7 +121,7 @@ def dec(b):
             if g==16384: s+='\\n'; continue
             if g==16390: s+='\\p'; continue
             if g>=16384: s+='<%d>'%(g-16384); continue
-            s+=TAB[g-1] if 1<=g<=297 else '◇%d'%g
+            s+=TAB[g-1] if 1<=g<=297 else '◇%d%s'%(g,pisah)
         else:
             i+=1
             if furi is not None:
@@ -136,9 +136,45 @@ def kunci(pesan):
     return hashlib.sha1(t.encode()).hexdigest()[:12]
 
 
+def sidik_huruf(raw, huruf, g):
+    """Sidik bitmap satu huruf kanji (nomor ◇ berbeda antarberkas, bentuknya tidak)."""
+    gly = struct.unpack_from("<I", raw, 0x38)[0]
+    lebar, tinggi = struct.unpack_from("<II", raw, 0x70)
+    u0, v0, u1, v1 = struct.unpack_from("<4f", raw, 16 + gly + 4 + 20 * (g - 301))
+    awal = len(huruf) - lebar * tinggi // 2
+    x0, x1 = round(u0 * lebar), round(u1 * lebar)
+    bit = bytearray((huruf[awal + y * lebar // 2 + x // 2] >> (x % 2 * 4) & 3) >= 2
+                    for y in range(round(v0 * tinggi), round(v1 * tinggi)) for x in range(x0, x1))
+    return hashlib.sha1(bytes((x1 - x0,)) + bit).hexdigest()[:10]
+
+
+def kunci_huruf(pesan, raw, huruf):
+    def ganti(m):
+        g = int(m[1])
+        return "◇" + (sidik_huruf(raw, huruf, g) if g > 300 else m[1])
+    t = re.sub("◇(\\d+);", ganti, dec(pesan, ";").rstrip("$"))
+    return "#" + hashlib.sha1(t.encode()).hexdigest()[:12]
+
+
+def cari(kamus, pesan, raw, huruf):
+    """Terjemahan satu pesan: kunci huruf (#), lalu kunci tepat (=), lalu kunci lama."""
+    lama = kunci(pesan)
+    # baris "#<kunci lama>" menandai pesan yang harus dibedakan lewat bentuk hurufnya
+    if huruf is not None and "#" + lama in kamus:
+        try:
+            en = kamus.get(kunci_huruf(pesan, raw, huruf()))
+        except (struct.error, IndexError):
+            en = None
+        if en is not None:
+            return en
+    tepat = "=" + hashlib.sha1(dec(pesan).rstrip("$").encode()).hexdigest()[:12]
+    return kamus.get(tepat, kamus.get(lama))
+
+
 def enc(s):
     """Teks Inggris -> byte game. \\n = baris baru, \\p = halaman baru."""
     out = bytearray()
+    s = s.replace("®", "(R)").replace("é", "e")          # huruf yang tidak ada di TAB
     for bagian in re.split(r"(\\[np])", s):
         if bagian == "\\n":
             out += b"\x80\x80"
@@ -230,7 +266,7 @@ def baris(pesan):
     return n
 
 
-def susun_ulang(raw, kamus, hitung):
+def susun_ulang(raw, kamus, hitung, huruf=None):
     """Ganti pesan yang ada di kamus. Bagian teks diperbesar bila perlu."""
     tbl, txt, gly = struct.unpack_from("<3I", raw, 0x30)
     if not tbl < txt <= gly <= len(raw) - 16:
@@ -239,7 +275,7 @@ def susun_ulang(raw, kamus, hitung):
     calon = {}
     for o, m in isi.items():
         try:
-            en = kamus.get(kunci(m))
+            en = cari(kamus, m, raw, huruf)
         except IndexError:
             en = None
         if en is not None:
@@ -289,6 +325,11 @@ def susun_ulang(raw, kamus, hitung):
     return bytes(hasil)
 
 
+# Data Seeker Board (nama, tag, judul quest). Kotaknya hanya muat 7-10 huruf;
+# teks Inggris meluber sampai game crash, jadi berkas ini tidak diterjemahkan.
+BIARKAN = {("DA2File_psp_ins.cpk", 13010)}
+
+
 GAMBAR = {}        # sidik gambar asli -> piksel baru (dimampatkan zlib), lihat muat_gambar
 
 
@@ -305,12 +346,33 @@ def muat_gambar(path):
 
 
 def ganti_gambar(d):
+    """Isi chunk baru (belum dimampatkan) bila gambarnya ada di paket."""
     isi = GAMBAR.get(hashlib.sha1(d).hexdigest()[:12])
     if isi is None:
         return None
-    raw, baru = buka_slz(d), zlib.decompress(isi)
+    raw = buka_slz(d)
+    baru = zlib.decompress(isi)
     assert len(baru) < len(raw)
     return raw[:-len(baru)] + baru
+
+
+def kemas_slz(d, raw):
+    """Chunk SLZ tipe 2 baru dengan kepala milik chunk asli."""
+    potong = d[25] << 10                      # SLZ dipecah per potongan 64 KB
+    blok = bytearray()
+    for a in range(0, len(raw), potong):
+        bagian = raw[a:a + potong]
+        padat = pack(bagian)
+        padat += bytes(len(padat) & 1)        # potongan harus genap (dibaca u16)
+        if len(padat) >= len(bagian):
+            padat = bagian
+        blok += struct.pack("<H", len(padat) & 0xFFFF) + padat
+    kepala = bytearray(d[:32])
+    struct.pack_into("<I", kepala, 8, len(blok))
+    struct.pack_into("<I", kepala, 12, len(raw))
+    hasil = bytes(kepala) + blok
+    assert buka_slz(hasil) == raw
+    return hasil
 
 
 def susun_mron(data, kamus, hitung):
@@ -318,6 +380,7 @@ def susun_mron(data, kamus, hitung):
     semua = chunks(data)
     urut = sorted(range(len(semua)), key=lambda k: semua[k][2])
     isi, ubah = [None] * len(semua), False
+    font = None                     # tekstur huruf (TDMR) mendahului teksnya (-DMR)
     for j, k in enumerate(urut):
         tag, besar, off = semua[k]
         d = data[off:off + besar]
@@ -333,28 +396,18 @@ def susun_mron(data, kamus, hitung):
             continue
         if d[:4] != b"SLZ\x02":
             continue
+        if tag == b"TDMR":
+            font = d
         if tag == b"-DMR":
-            raw = susun_ulang(buka_slz(d), kamus, hitung)
-        elif tag in (b"GAMI", b"RGMI", b"TDMR") and GAMBAR:
+            raw = susun_ulang(buka_slz(d), kamus, hitung,
+                              None if font is None else lambda f=font: buka_slz(f))
+        elif tag in (b"GAMI", b"RGMI", b"TDMR", b"HSEM") and GAMBAR:
             raw = ganti_gambar(d)
         else:
             continue
         if raw is None:
             continue
-        potong = d[25] << 10                  # SLZ dipecah per potongan 64 KB
-        blok = bytearray()
-        for a in range(0, len(raw), potong):
-            bagian = raw[a:a + potong]
-            padat = pack(bagian)
-            padat += bytes(len(padat) & 1)    # potongan harus genap (dibaca u16)
-            if len(padat) >= len(bagian):
-                padat = bagian
-            blok += struct.pack("<H", len(padat) & 0xFFFF) + padat
-        kepala = bytearray(d[:32])
-        struct.pack_into("<I", kepala, 8, len(blok))
-        struct.pack_into("<I", kepala, 12, len(raw))
-        isi[k] = bytes(kepala) + blok
-        assert buka_slz(isi[k]) == raw
+        isi[k] = kemas_slz(d, raw)
         semua[k], ubah = (tag, len(raw), off), True
     if not ubah:
         return None
@@ -367,20 +420,30 @@ def susun_mron(data, kamus, hitung):
 
 
 def susun_seek(data, kamus, hitung):
-    """SeekFile (Seeker Board, petunjuk lapangan): MRON dalam petak 2048 byte."""
+    """SeekFile: hanya gambarnya yang diganti.
+
+    Teksnya (nama dan tag di Seeker Board) sengaja dibiarkan asli: kotaknya
+    hanya muat sekitar 7-10 huruf, dan teks Inggris meluber sampai game crash.
+    """
     out, ubah = bytearray(data), False
-    for p in range(2048, len(data), 2048):
-        if data[p:p + 4] != b"MRON":
-            continue
-        dulu = hitung[0]
-        d = susun_mron(data[p:p + 2048], kamus, hitung)
-        if d is None:
-            continue
-        if len(d.rstrip(b"\0")) > 2048:       # tidak muat di petaknya: biarkan asli
-            hitung[0] = dulu
-            continue
-        out[p:p + 2048] = d[:2048] + bytes(max(0, 2048 - len(d)))
-        ubah = True
+    # Gambar (judul menu, kartu bab) tertanam langsung sebagai blok SLZ.
+    p = data.find(b"SLZ\x02") if GAMBAR else -1
+    while p >= 0:
+        n = 32 + struct.unpack_from("<I", data, p + 8)[0]
+        d = data[p:p + n]
+        raw = ganti_gambar(d)
+        if raw is not None:
+            baru = kemas_slz(d, raw)
+            muat = n                          # boleh memakai isian nol sisa petaknya
+            akhir = p - p % 2048 + 2048
+            if data[p - 64:p - 60] == b"MRON" and p + n <= akhir and not any(data[p + n:akhir]):
+                muat = akhir - p
+            if len(baru) <= muat:
+                out[p:p + muat] = baru + bytes(muat - len(baru))
+                ubah = True
+            else:
+                print("gambar tidak muat, dibiarkan asli (%d > %d)" % (len(baru), muat))
+        p = data.find(b"SLZ\x02", p + 4)
     return bytes(out) if ubah else None
 
 
@@ -464,6 +527,8 @@ def pasang(asal, hasil, kamus):
                 if urut % 500 == 0:
                     print("menerjemahkan %s: %d/%d" % (nama, urut, len(iso.letak)), flush=True)
                 p, n = iso.letak[i]
+                if (nama, i) in BIARKAN:
+                    continue
                 if iso.baca(iso.base + p, 4) == b"Seek":
                     d = susun_seek(iso.file(i), kamus, hitung)
                 elif iso.baca(iso.base + p, 4) == b"MRON":

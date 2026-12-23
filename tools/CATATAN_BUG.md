@@ -145,3 +145,15 @@ tata letak memori bergeser (belum terbukti).
 ### Masih terbuka
 Label bertumpuk atau terpotong, beberapa nama tertukar karena kunci kamus sama,
 sekitar 26 pesan bertabel huruf lama belum diterjemahkan.
+
+## Seeker Board rusak memori (diperbaiki)
+- Gejala: membuka Seeker Board dengan ISO terjemahan merusak heap lalu crash. ISO asli aman.
+- Sebab: kotak nama berkapasitas sekitar 7 huruf dan tag sekitar 10; teks Inggris dari
+  berkas data Seeker Board (psp_ins 13010) dan arsip SeekFile meluber.
+- Solusi: berkas itu dan teks SeekFile tidak diterjemahkan; gambar di SeekFile tetap diganti.
+- Uji harness tanpa patch kode: Timeline, Tag List, Quest List, Customize, Party,
+  Maintenance, Records: heap utuh. Battle belum bisa diuji di harness.
+
+## Tekstur yang sebelumnya terlewat
+Header menu dan kartu bab ada di dalam SeekFile (SLZ tipe 2). Gambar lain memakai SLZ
+tipe 1/3 atau berada di chunk HSEM.
