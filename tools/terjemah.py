@@ -1,27 +1,20 @@
 #!/usr/bin/env python3
 """Pasang terjemahan Inggris ke ISO Danball Senki W (NPJH50618) milikmu.
 
-    python3 terjemah.py "asli.iso" "Danball-Senki.iso"
+    python3 terjemah.py "asli.iso" "Danball-Senki.iso" [inggris.tsv]
 
-ISO asli hanya dibaca; hasilnya berkas baru (perlu ruang kosong sebesar ISO).
+inggris.tsv (bawaan: di samping skrip ini) berisi `kunci<TAB>teks Inggris`; kunci adalah
+sidik teks Jepang aslinya, jadi berkas itu tidak memuat teks game.
+ISO asli hanya dibaca; hasilnya berkas baru (perlu ruang kosong kira-kira 3 GB).
 Cukup Python 3, tanpa pustaka tambahan (bisa di Termux).
 """
+import hashlib
 import os
+import re
 import shutil
 import struct
 import sys
 
-# (berkas di DA2File_psp_ins.cpk, nomor chunk): {id pesan: teks Inggris}
-TERJEMAHAN = {
-    (13013, 9): {
-        20001: "Choose an LBX.",
-        20079: "Change parts, weapons and cores.",
-        20080: "Choose the LBX player.",
-        20081: "Set Attack Functions.",
-        20082: "Set battle items.",
-    },
-    (13011, 6): {20114: "Select a character to open the menu."},
-}
 
 def rng(a,b,skip=''): return ''.join(chr(c) for c in range(ord(a),ord(b)+1) if chr(c) not in skip)
 TAB=(' %&\'()*+,-./0123456789:=?'+rng('A','Z')+'_'+rng('a','z')+'±—”…ⅠⅡⅢⅣⅤ♪\u3000、。「」『』'+rng('Ａ','Ｚ')+
@@ -47,10 +40,13 @@ def utf(b):
         cols.append((fl,name,const))
     rows=[]
     for r in range(nrow):
-        p=base+ro+r*rlen; row={}
+        p=base+ro+r*rlen; row={}; pos={}
         for fl,name,const in cols:
-            if fl&0x40: row[name],p=val(b,p,fl&15,S,base+do)
+            if fl&0x40:
+                pos[name]=p
+                row[name],p=val(b,p,fl&15,S,base+do)
             else: row[name]=const
+        row["_pos"]=pos
         rows.append(row)
     return rows
 def val(b,p,t,S,do):
@@ -108,13 +104,50 @@ def buka_slz(src):
     return bytes(out)
 
 
+HIRA=rng('ぁ','ん','ゎゐゑ')
+def dec(b):
+    s=''; i=0; furi=None
+    while i<len(b):
+        c=b[i]
+        if c&0x80 and i+1<len(b):
+            g=(b[i+1]<<7)|(c&0x7F); i+=2
+            if g==16400: furi=''; s+='{'; continue
+            if g==16401: s+='|'+(furi or '')+'}'; furi=None; continue
+            if g==16384: s+='\\n'; continue
+            if g==16390: s+='\\p'; continue
+            if g>=16384: s+='<%d>'%(g-16384); continue
+            s+=TAB[g-1] if 1<=g<=297 else '◇%d'%g
+        else:
+            i+=1
+            if furi is not None:
+                if c: furi+=HIRA[c-1] if c<=len(HIRA) else '?'
+            elif c==0: s+='$'
+            else: s+='<x%02x>'%c
+    return s
+
+
+def kunci(pesan):
+    t = re.sub("◇\\d+", "◇", dec(pesan).rstrip("$"))
+    return hashlib.sha1(t.encode()).hexdigest()[:12]
+
+
 def enc(s):
-    out=bytearray()
-    for i,line in enumerate(s.split('\n')):
-        if i: out+=b'\x80\x80'
-        for c in line:
-            g=TAB.index(c)+1; out+=bytes((0x80|(g&127),g>>7))
-    return bytes(out)+b'\0'
+    """Teks Inggris -> byte game. \\n = baris baru, \\p = halaman baru."""
+    out = bytearray()
+    for bagian in re.split(r"(\\[np])", s):
+        if bagian == "\\n":
+            out += b"\x80\x80"
+        elif bagian == "\\p":
+            out += bytes((0x80 | 6, 0x80))
+        else:
+            for c in bagian:
+                c = {'"': "”", "'": "'", "!": None, "’": "'", ";": ",", " ": " "}.get(c, c)
+                g = 289 if c is None else TAB.find(c) + 1
+                if g == 0:
+                    g = TAB.find("?") + 1
+                out += bytes((0x80 | (g & 127), g >> 7))
+    return bytes(out) + b"\0"
+
 
 def pack(src):
     n=len(src); runs=[1]*n
@@ -124,7 +157,7 @@ def pack(src):
     for i in range(n):
         k=src[i:i+3]; bl=bd=0
         if len(k)==3:
-            for j in reversed(head.get(k,())):
+            for j in head.get(k,())[:-49:-1]:
                 if i-j>4095: break
                 l=3
                 while l<17 and i+l<n and src[j+l]==src[i+l]: l+=1
@@ -162,42 +195,136 @@ def chunks(data):
             for k in range(n)]
 
 
-def susun_ulang(raw, baru):
-    """Ganti pesan di chunk teks; ukurannya tetap, posisi pesan disusun ulang."""
-    raw = bytearray(raw)
+def pesan_rmd(raw):
+    """(posisi entri, id, posisi teks) tiap pesan, dan isi tiap posisi teks."""
     tbl, txt, gly = struct.unpack_from("<3I", raw, 0x30)
     ent = [(16 + tbl + 16 * j,) + struct.unpack_from("<II", raw, 16 + tbl + 16 * j)
            for j in range((txt - tbl) // 16)]
     ent = [e for e in ent if e[1]]
-    ada = {e[1] for e in ent}
-    hilang = [i for i in baru if i not in ada]
-    if hilang:
-        sys.exit("pesan tidak ditemukan: %s (ISO berbeda versi?)" % hilang)
     offs = sorted({e[2] for e in ent})
     area = bytes(raw[16 + txt:16 + gly])
     used = len(area.rstrip(b"\0")) + 1
-    lama = {o: area[o:(offs[j + 1] if j + 1 < len(offs) else used)] for j, o in enumerate(offs)}
+    isi = {o: area[o:(offs[j + 1] if j + 1 < len(offs) else used)] for j, o in enumerate(offs)}
+    return ent, isi
+
+
+def susun_ulang(raw, kamus, hitung):
+    """Ganti pesan yang ada di kamus. Bagian teks diperbesar bila perlu."""
+    tbl, txt, gly = struct.unpack_from("<3I", raw, 0x30)
+    if not tbl < txt <= gly <= len(raw) - 16:
+        return None
+    ent, isi = pesan_rmd(raw)
+    baru, ganti = {}, 0
+    for o, m in isi.items():
+        try:
+            en = kamus.get(kunci(m))
+        except IndexError:
+            en = None
+        baru[o] = enc(en) if en is not None else m
+        ganti += en is not None
+    if not ganti:
+        return None
+    hitung[0] += ganti
+    raw = bytearray(raw)
     blob, di = bytearray(), {}
-    for at, i, o in ent:
-        kunci = (o, i if i in baru else None)
-        if kunci not in di:
-            di[kunci] = len(blob)
-            blob += enc(baru[i]) if i in baru else lama[o]
-        struct.pack_into("<I", raw, at + 4, di[kunci])
-    if len(blob) > gly - txt:
-        sys.exit("teks terlalu panjang: %d > %d byte" % (len(blob), gly - txt))
-    raw[16 + txt:16 + gly] = blob + bytes(gly - txt - len(blob))
-    return bytes(raw)
+    for at, _, o in ent:
+        if o not in di:
+            di[o] = len(blob)
+            blob += baru[o]
+        struct.pack_into("<I", raw, at + 4, di[o])
+    tambah = max(0, (len(blob) - (gly - txt) + 15) & ~15)
+    ruang = gly - txt + tambah
+    hasil = raw[:16 + txt] + blob + bytes(ruang - len(blob)) + raw[16 + gly:]
+    if tambah:
+        for pos in (4, 12, 0x38, 0x3C, 0x40):
+            v = struct.unpack_from("<I", hasil, pos)[0]
+            if v >= gly:
+                struct.pack_into("<I", hasil, pos, v + tambah)
+    return bytes(hasil)
 
 
-def berkas_ins(f):
-    """Posisi tiap file DA2File_psp_ins.cpk di dalam ISO: {nomor: (posisi, ukuran)}."""
-    def baca(o, n):
-        f.seek(o)
-        return f.read(n)
+def susun_mron(data, kamus, hitung):
+    """File MRON baru, atau None bila tidak ada teks yang diganti."""
+    semua = chunks(data)
+    urut = sorted(range(len(semua)), key=lambda k: semua[k][2])
+    isi, ubah = [None] * len(semua), False
+    for j, k in enumerate(urut):
+        tag, besar, off = semua[k]
+        d = data[off:off + besar]
+        if d[:4] in (b"SLZ\x01", b"SLZ\x02", b"SLZ\x03"):
+            d = data[off:off + 32 + struct.unpack_from("<I", data, off + 8)[0]]
+        elif d[:3] == b"SLZ":
+            d = data[off:semua[urut[j + 1]][2] if j + 1 < len(urut) else len(data)]
+        isi[k] = d
+        if tag != b"-DMR" or d[:4] != b"SLZ\x02":
+            continue
+        raw = susun_ulang(buka_slz(d), kamus, hitung)
+        if raw is None:
+            continue
+        potong = d[25] << 10                  # SLZ dipecah per potongan 64 KB
+        blok = bytearray()
+        for a in range(0, len(raw), potong):
+            bagian = raw[a:a + potong]
+            padat = pack(bagian)
+            if len(padat) >= len(bagian):
+                padat = bagian
+            blok += struct.pack("<H", len(padat) & 0xFFFF) + padat
+        kepala = bytearray(d[:32])
+        struct.pack_into("<I", kepala, 8, len(blok))
+        struct.pack_into("<I", kepala, 12, len(raw))
+        isi[k] = bytes(kepala) + blok
+        assert buka_slz(isi[k]) == raw
+        semua[k], ubah = (tag, len(raw), off), True
+    if not ubah:
+        return None
+    out = bytearray(data[:32 + 32 * len(semua)])
+    for k in urut:
+        out += bytes(-len(out) % 16)
+        struct.pack_into("<II", out, 40 + 32 * k, semua[k][1], len(out))
+        out += isi[k]
+    return bytes(out)
 
-    def isi(lba, n):
-        b, i = baca(lba * 2048, n), 0
+
+class Iso:
+    def __init__(self, f, arsip):
+        self.f = f
+        if self.baca(16 * 2048 + 1, 5) != b"CD001":
+            sys.exit("bukan berkas ISO (CSO/CHD harus diubah ke ISO dulu)")
+        akar = self.baca(16 * 2048, 2048)[156:190]
+        cur = (struct.unpack_from("<I", akar, 2)[0], struct.unpack_from("<I", akar, 10)[0], 0)
+        for nama in ("PSP_GAME", "USRDIR", arsip):
+            cur = next((v[1:] for v in self.isi_folder(*cur[:2]) if v[0] == nama), None)
+            if not cur:
+                sys.exit("%s tidak ada di ISO ini" % nama)
+        self.base, self.ukuran, self.catatan = cur[0] * 2048, cur[1], cur[2]
+        h = utf(self.baca(self.base + 16, 2048))[0]
+        self.kepala = bytearray(self.baca(self.base, h["ContentOffset"]))
+        self.awal = h["ContentOffset"]
+        self.itoc_at = h["ItocOffset"] + 16
+        blob = self.kepala[self.itoc_at:h["ItocOffset"] + h["ItocSize"]]
+        self.terkunci = blob[:4] != b"@UTF"
+        self.itoc = bytearray(utf_dec(bytes(blob)) if self.terkunci else blob)
+        luar = utf(bytes(self.itoc))[0]
+        self.baris = {}
+        for k in ("DataL", "DataH"):
+            if not luar.get(k):
+                continue
+            geser = bytes(self.itoc).index(luar[k])
+            for r in utf(luar[k]):
+                r["_geser"], r["_lebar"] = geser, 2 if k == "DataL" else 4
+                self.baris[r["ID"]] = r
+        p, self.letak = self.awal, {}
+        for i in sorted(self.baris):
+            n = self.baris[i]["FileSize"]
+            self.letak[i] = (p, n)
+            p += (n + 2047) // 2048 * 2048
+
+    def baca(self, o, n):
+        self.f.seek(o)
+        return self.f.read(n)
+
+    def isi_folder(self, lba, n):
+        b, i = self.baca(lba * 2048, n), 0
         while i < len(b):
             l = b[i]
             if not l:
@@ -205,62 +332,91 @@ def berkas_ins(f):
                 continue
             r = b[i:i + l]
             yield (r[33:33 + r[32]].decode("latin1").split(";")[0],
-                   struct.unpack_from("<I", r, 2)[0], struct.unpack_from("<I", r, 10)[0])
+                   struct.unpack_from("<I", r, 2)[0], struct.unpack_from("<I", r, 10)[0],
+                   lba * 2048 + i)
             i += l
 
-    if baca(16 * 2048 + 1, 5) != b"CD001":
-        sys.exit("bukan berkas ISO (CSO/CHD harus diubah ke ISO dulu)")
-    akar = baca(16 * 2048, 2048)[156:190]
-    cur = (struct.unpack_from("<I", akar, 2)[0], struct.unpack_from("<I", akar, 10)[0])
-    for nama in ("PSP_GAME", "USRDIR", "DA2File_psp_ins.cpk"):
-        cur = next(((a, s) for n, a, s in isi(*cur) if n == nama), None)
-        if not cur:
-            sys.exit("%s tidak ada di ISO ini" % nama)
-    base = cur[0] * 2048
-    h = utf(baca(base + 16, 2048))[0]
-    t = utf(baca(base + h["ItocOffset"] + 16, h["ItocSize"] - 16))[0]
-    rows = sorted((r for k in ("DataL", "DataH") if t.get(k) for r in utf(t[k])),
-                  key=lambda r: r["ID"])
-    p, out = h["ContentOffset"], {}
-    for r in rows:
-        out[r["ID"]] = (base + p, r["FileSize"])
-        p += (r["FileSize"] + 2047) // 2048 * 2048
-    return out
+    def file(self, i):
+        p, n = self.letak[i]
+        return self.baca(self.base + p, n)
+
+    def ganti_ukuran(self, i, n):
+        r = self.baris[i]
+        if r["_lebar"] == 2 and n > 0xFFFF:
+            sys.exit("file %d melewati 64 KB: belum didukung" % i)
+        for nama in ("FileSize", "ExtractSize"):
+            at = r["_geser"] + r["_pos"][nama]
+            self.itoc[at:at + r["_lebar"]] = n.to_bytes(r["_lebar"], "big")
+
+    def kepala_baru(self):
+        blob = utf_dec(bytes(self.itoc)) if self.terkunci else bytes(self.itoc)
+        k = bytearray(self.kepala)
+        k[self.itoc_at:self.itoc_at + len(blob)] = blob
+        return bytes(k)
+
+
+def pasang(asal, hasil, kamus):
+    with open(asal, "rb") as f:
+        hitung, kerja = [0], []
+        for nama in ("DA2File_psp.cpk", "DA2File_psp_ins.cpk"):
+            iso = Iso(f, nama)
+            baru = {}
+            for urut, i in enumerate(sorted(iso.letak)):
+                if urut % 500 == 0:
+                    print("menerjemahkan %s: %d/%d" % (nama, urut, len(iso.letak)), flush=True)
+                p, n = iso.letak[i]
+                if iso.baca(iso.base + p, 4) != b"MRON":
+                    continue
+                d = susun_mron(iso.file(i), kamus, hitung)
+                if d is not None:
+                    baru[i] = d
+            muat = all((len(d) + 2047) // 2048 == (iso.letak[i][1] + 2047) // 2048
+                       for i, d in baru.items())
+            for i, d in baru.items():
+                iso.ganti_ukuran(i, len(d))
+            kerja.append((iso, baru, muat))
+        print("menyalin ISO, tunggu beberapa menit...", flush=True)
+        shutil.copyfile(asal, hasil)
+        with open(hasil, "r+b") as g:
+            for iso, baru, muat in kerja:
+                if muat:
+                    g.seek(iso.base)
+                    g.write(iso.kepala_baru())
+                    for i, d in baru.items():
+                        p, n = iso.letak[i]
+                        g.seek(iso.base + p)
+                        g.write(d + bytes(-len(d) % 2048))
+                    continue
+                # Ada file yang tumbuh melewati sektornya: susun CPK baru di ujung ISO.
+                print("menyusun ulang arsip...", flush=True)
+                g.seek(0, 2)
+                g.write(bytes(-g.tell() % 2048))
+                base = g.tell()
+                g.write(iso.kepala_baru())
+                for i in sorted(iso.letak):
+                    d = baru[i] if i in baru else iso.file(i)
+                    g.write(d + bytes(-len(d) % 2048))
+                akhir = g.tell()
+                ukuran = akhir - base
+                g.seek(iso.catatan + 2)
+                g.write(struct.pack("<I", base // 2048) + struct.pack(">I", base // 2048)
+                        + struct.pack("<I", ukuran) + struct.pack(">I", ukuran))
+                g.seek(16 * 2048 + 80)
+                g.write(struct.pack("<I", akhir // 2048) + struct.pack(">I", akhir // 2048))
+    print("selesai: %d pesan diganti di %d file -> %s"
+          % (hitung[0], sum(len(b) for _, b, _ in kerja), hasil))
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     asal, hasil = sys.argv[1], sys.argv[2]
+    tsv = sys.argv[3] if len(sys.argv) == 4 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "inggris.tsv")
     if os.path.exists(hasil):
         sys.exit("berkas hasil sudah ada: " + hasil)
-    tulis = []
-    with open(asal, "rb") as f:
-        daftar = berkas_ins(f)
-        for (nomor, k), baru in TERJEMAHAN.items():
-            o, n = daftar[nomor]
-            f.seek(o)
-            data = f.read(n)
-            semua = chunks(data)
-            tag, besar, off = semua[k]
-            d = data[off:]
-            if tag != b"-DMR" or d[:4] != b"SLZ\x02":
-                sys.exit("file %d tidak seperti yang diharapkan (ISO berbeda versi?)" % nomor)
-            raw = susun_ulang(buka_slz(d), baru)
-            padat = pack(raw)
-            slz = bytearray(d[:32]) + struct.pack("<H", len(padat)) + padat
-            struct.pack_into("<I", slz, 8, len(padat) + 2)
-            ruang = min([v[2] for v in semua if v[2] > off] or [n]) - off
-            if len(slz) > ruang or buka_slz(bytes(slz)) != raw:
-                sys.exit("file %d: hasil tidak muat (%d > %d)" % (nomor, len(slz), ruang))
-            tulis.append((o + off, bytes(slz) + bytes(ruang - len(slz))))
-    print("menyalin ISO, tunggu beberapa menit...")
-    shutil.copyfile(asal, hasil)
-    with open(hasil, "r+b") as f:
-        for posisi, isi in tulis:
-            f.seek(posisi)
-            f.write(isi)
-    print("selesai: %d bagian teks diganti -> %s" % (len(tulis), hasil))
+    with open(tsv, encoding="utf-8") as f:
+        kamus = dict(l.rstrip("\n").split("\t", 1) for l in f if "\t" in l)
+    pasang(asal, hasil, kamus)
 
 
 if __name__ == "__main__":
