@@ -187,7 +187,31 @@ void psp_unimplemented(uint32_t addr, const char *what) {
     exit(3);
 }
 
-static void unknown_call(uint32_t addr) { psp_unimplemented(addr, "panggilan ke alamat tak dikenal"); }
+/* Catat keadaan CPU dan simpan memori, supaya penyebab panggilan salah bisa dilacak. */
+static void crash_report(uint32_t addr) {
+    const uint32_t *r = psp_cpu.r;
+    const uint32_t sp = r[PSP_REG_SP];
+    fprintf(stderr, "panggilan salah ke 0x%08X: ra %08X a0 %08X a1 %08X a2 %08X a3 %08X v0 %08X\n",
+            addr, r[PSP_REG_RA], r[PSP_REG_A0], r[PSP_REG_A1], r[PSP_REG_A2], r[PSP_REG_A3], r[PSP_REG_V0]);
+    fprintf(stderr, "  s0 %08X s1 %08X s2 %08X s3 %08X sp %08X\n  tumpukan:",
+            r[PSP_REG_S0], r[PSP_REG_S1], r[PSP_REG_S2], r[PSP_REG_S3], sp);
+    for (uint32_t i = 0, n = 0; i < 256 && n < 24 && sp + i * 4 < 0x0A000000u; i++) {
+        const uint32_t w = psp_read32(sp + i * 4);
+        if (w >= 0x08804000u && w < 0x08E00000u && !(w & 3)) { fprintf(stderr, " %08X", w); n++; }
+    }
+    fputc('\n', stderr);
+}
+
+/* Panggilan ke alamat 0 (penunjuk fungsi kosong): beberapa kali pertama dilewati dengan
+ * hasil 0 supaya permainan bisa lanjut; isinya dicatat untuk mencari akar masalahnya.
+ * Ini penambal sementara, bukan perbaikan. */
+static void unknown_call(uint32_t addr) {
+    static int skipped;
+    crash_report(addr);
+    if (!skipped) dump_memory();
+    if (addr == 0 && ++skipped <= 16) { psp_cpu.r[PSP_REG_V0] = 0; return; }
+    psp_unimplemented(addr, "panggilan ke alamat tak dikenal");
+}
 
 static int load_elf(const char *path, uint32_t *end) {
     FILE *f = fopen(path, "rb");
