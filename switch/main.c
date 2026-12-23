@@ -84,15 +84,18 @@ static void apply_boost(void) {
     } else fprintf(stderr, "config: boost CPU mati\n");
 }
 
-/* L + R + Minus: simpan memori PSP ke dump.bin untuk mencari bug gambar. Isinya
+/* L + R + Minus: simpan memori PSP ke dump<n>.bin untuk mencari bug gambar. Isinya
  * data game, jadi jangan dibagikan ke umum. */
 static void dump_memory(void) {
-    FILE *f = fopen(DIR "dump.bin", "wb");
+    static int n;                 /* dump1.bin, dump2.bin, ... supaya bisa dibandingkan */
+    char path[256];
+    snprintf(path, sizeof path, DIR "dump%d.bin", ++n);
+    FILE *f = fopen(path, "wb");
     if (!f) return;
     fwrite(psp_mem.vram, 1, PSP_VRAM_SIZE, f);
     fwrite(psp_mem.ram, 1, PSP_RAM_SIZE, f);
     fclose(f);
-    fprintf(stderr, "dump: dump.bin, fb %08X stride %u fmt %d\n",
+    fprintf(stderr, "dump: dump%d.bin, fb %08X stride %u fmt %d\n", n,
             (unsigned)psp_display_framebuffer(), (unsigned)psp_display_stride(), psp_display_format());
 }
 
