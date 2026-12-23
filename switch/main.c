@@ -98,6 +98,16 @@ extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;
 /* "true" (huruf besar/kecil bebas) menyalakan; "1" dari berkas lama juga diterima. */
 static int is_true(const char *w) { return !strcasecmp(w, "true") || !strcmp(w, "1"); }
 
+/* money: uang pemain ada di *(0x08C38DE8) + 0x4C (dibaca fungsi GetMoney game);
+ * batas game 99999999. Ditahan tiap frame selama cheat aktif. */
+static int cheat_money;
+static void apply_money(void) {
+    if (cheat_money <= 0) return;
+    const uint32_t state = psp_read32(0x08C38DE8u);
+    if (state >= 0x08800000u && state < 0x09FE0000u)
+        psp_write32(state + 0x4C, (uint32_t)(cheat_money > 99999999 ? 99999999 : cheat_money));
+}
+
 /* cheat.ini di folder game; dibuat (semua mati) bila belum ada. */
 static void load_cheats(void) {
     FILE *f = fopen(DIR "cheat.ini", "r");
@@ -108,12 +118,15 @@ static void load_cheats(void) {
             if (sscanf(line, " regen_health = %d", &v) == 1) dsw_cheat_lp = v;
             if (sscanf(line, " regen_battery = %d", &v) == 1) dsw_cheat_bp = v;
             char word[8];
+            if (sscanf(line, " money = %d", &v) == 1) cheat_money = v;
             if (sscanf(line, " unlimited_tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
             if (sscanf(line, " unlimited_ammo = %7s", word) == 1) dsw_cheat_ammo = is_true(word);
         }
         fclose(f);
     } else if ((f = fopen(DIR "cheat.ini", "w")) != NULL) {
-        fputs("# Cheat battle. Dibaca saat game dibuka.\n"
+        fputs("# Cheat. Dibaca saat game dibuka.\n"
+              "# money: uang dibuat tetap sebesar angka ini, misalnya money=99999999. 0 = mati.\n"
+              "money=0\n"
               "# regen_health, regen_battery: jumlah yang pulih tiap detik (pemain), misalnya regen_health=10. 0 = mati.\n"
               "regen_health=0\n"
               "regen_battery=0\n"
@@ -122,6 +135,7 @@ static void load_cheats(void) {
               "unlimited_ammo=false\n", f);
         fclose(f);
     }
+    fprintf(stderr, "cheat: money %d\n", cheat_money);
     fprintf(stderr, "cheat: regen_health %d, regen_battery %d, unlimited_tension %s, unlimited_ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
             dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false");
 }
@@ -334,7 +348,7 @@ static void frame(int stopped) {
     if (!stopped) log_speed();
 }
 
-static void on_vblank(void) { frame(0); }
+static void on_vblank(void) { apply_money(); frame(0); }
 
 void psp_unimplemented(uint32_t addr, const char *what) {
     fprintf(stderr, "UNIMPLEMENTED at 0x%08X: %s\n", addr, what);
