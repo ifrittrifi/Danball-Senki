@@ -134,7 +134,7 @@ static void present_gpu(int stopped) {
     if (mesabo2_begin_frame(&ctx, &f) != 0) return;
     mesabo2_transition(&ctx, &f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     if (!ok) {
-        mesabo2_clear(&ctx, &f, stopped ? 0.35f : 0.0f, 0.0f, stopped ? 0.0f : 0.25f, 1.0f);
+        mesabo2_clear(&ctx, &f, stopped ? 0.35f : 0.0f, 0.0f, 0.0f, 1.0f);
     } else {
         VkImageBlit blit = {
             .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { w, h, 1 } },
@@ -156,7 +156,7 @@ void vkp_present(int stopped) {
     const int s = (int)f.frame_slot;
     if (stopped || !psp_render_read_display((uint32_t *)(void *)slot[s].mapped, psp_display_framebuffer(),
                                             psp_display_stride(), psp_display_format())) {
-        mesabo2_clear(&ctx, &f, stopped ? 0.35f : 0.0f, 0.0f, stopped ? 0.0f : 0.25f, 1.0f);
+        mesabo2_clear(&ctx, &f, stopped ? 0.35f : 0.0f, 0.0f, 0.0f, 1.0f);
     } else {
         image_layout(f.cmd, slot[s].image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                      0, VK_ACCESS_TRANSFER_WRITE_BIT);
