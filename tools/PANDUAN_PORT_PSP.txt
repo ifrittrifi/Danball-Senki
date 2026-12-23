@@ -1,8 +1,3 @@
----
-name: port-psp-ke-switch
-description: Pakai saat mem-port game PSP ke homebrew Nintendo Switch dengan rekompilasi statis, termasuk pengujian mandiri di PC, melacak crash/glitch, optimasi, dan menerjemahkan ISO.
----
-
 # Port game PSP ke Switch (rekompilasi statis)
 
 Rujukan nyata: Danball Senki W, repo ifrittrifi/Danball-Senki. Balas pengguna dalam bahasa Indonesia, singkat.
@@ -62,4 +57,4 @@ Contoh: kotak teks berkapasitas 5/80 huruf meluber oleh teks Inggris; satu instr
 - Cari juga teks di luar arsip utama dan teks berupa gambar.
 
 ## Setiap ada perbaikan atau optimasi
-Perbarui `tools/CATATAN_BUG.md` (penyebab, solusi, status, angka ukur) di repo, lalu usulkan pembaruan skill ini agar pengguna bisa menyimpannya.
+Perbarui `tools/CATATAN_BUG.md` (penyebab, solusi, status, angka ukur) di repo, lalu perbarui panduan ini. Lampirkan berkas ini di chat baru supaya tata caranya dipakai lagi.
