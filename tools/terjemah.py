@@ -18,6 +18,7 @@ import re
 import shutil
 import struct
 import sys
+import zlib
 
 
 def rng(a,b,skip=''): return ''.join(chr(c) for c in range(ord(a),ord(b)+1) if chr(c) not in skip)
@@ -281,7 +282,35 @@ def susun_ulang(raw, kamus, hitung):
             v = struct.unpack_from("<I", hasil, pos)[0]
             if v >= gly:
                 struct.pack_into("<I", hasil, pos, v + tambah)
+        for pos in (0x48, 0x4C, 0x68):      # juga menunjuk ke blok gly
+            v = struct.unpack_from("<I", hasil, pos)[0]
+            if gly <= v < len(raw) - 16:
+                struct.pack_into("<I", hasil, pos, v + tambah)
     return bytes(hasil)
+
+
+GAMBAR = {}        # sidik gambar asli -> piksel baru (dimampatkan zlib), lihat muat_gambar
+
+
+def muat_gambar(path):
+    """Paket gambar: "DSWG", lalu per gambar: sidik 12 huruf, u32 panjang, piksel (zlib)."""
+    b = open(path, "rb").read()
+    if b[:4] != b"DSWG":
+        sys.exit("bukan paket gambar: " + path)
+    i = 4
+    while i < len(b):
+        n = struct.unpack_from("<I", b, i + 12)[0]
+        GAMBAR[b[i:i + 12].decode("ascii")] = b[i + 16:i + 16 + n]
+        i += 16 + n
+
+
+def ganti_gambar(d):
+    isi = GAMBAR.get(hashlib.sha1(d).hexdigest()[:12])
+    if isi is None:
+        return None
+    raw, baru = buka_slz(d), zlib.decompress(isi)
+    assert len(baru) < len(raw)
+    return raw[:-len(baru)] + baru
 
 
 def susun_mron(data, kamus, hitung):
@@ -297,9 +326,19 @@ def susun_mron(data, kamus, hitung):
         elif d[:3] == b"SLZ":
             d = data[off:semua[urut[j + 1]][2] if j + 1 < len(urut) else len(data)]
         isi[k] = d
-        if tag != b"-DMR" or d[:4] != b"SLZ\x02":
+        if d[:4] == b"MRON":                  # arsip di dalam arsip
+            anak = susun_mron(d, kamus, hitung)
+            if anak is not None:
+                isi[k], semua[k], ubah = anak, (tag, len(anak), off), True
             continue
-        raw = susun_ulang(buka_slz(d), kamus, hitung)
+        if d[:4] != b"SLZ\x02":
+            continue
+        if tag == b"-DMR":
+            raw = susun_ulang(buka_slz(d), kamus, hitung)
+        elif tag in (b"GAMI", b"RGMI", b"TDMR") and GAMBAR:
+            raw = ganti_gambar(d)
+        else:
+            continue
         if raw is None:
             continue
         potong = d[25] << 10                  # SLZ dipecah per potongan 64 KB
@@ -307,6 +346,7 @@ def susun_mron(data, kamus, hitung):
         for a in range(0, len(raw), potong):
             bagian = raw[a:a + potong]
             padat = pack(bagian)
+            padat += bytes(len(padat) & 1)    # potongan harus genap (dibaca u16)
             if len(padat) >= len(bagian):
                 padat = bagian
             blok += struct.pack("<H", len(padat) & 0xFFFF) + padat
@@ -324,6 +364,24 @@ def susun_mron(data, kamus, hitung):
         struct.pack_into("<II", out, 40 + 32 * k, semua[k][1], len(out))
         out += isi[k]
     return bytes(out)
+
+
+def susun_seek(data, kamus, hitung):
+    """SeekFile (Seeker Board, petunjuk lapangan): MRON dalam petak 2048 byte."""
+    out, ubah = bytearray(data), False
+    for p in range(2048, len(data), 2048):
+        if data[p:p + 4] != b"MRON":
+            continue
+        dulu = hitung[0]
+        d = susun_mron(data[p:p + 2048], kamus, hitung)
+        if d is None:
+            continue
+        if len(d.rstrip(b"\0")) > 2048:       # tidak muat di petaknya: biarkan asli
+            hitung[0] = dulu
+            continue
+        out[p:p + 2048] = d[:2048] + bytes(max(0, 2048 - len(d)))
+        ubah = True
+    return bytes(out) if ubah else None
 
 
 class Iso:
@@ -406,9 +464,12 @@ def pasang(asal, hasil, kamus):
                 if urut % 500 == 0:
                     print("menerjemahkan %s: %d/%d" % (nama, urut, len(iso.letak)), flush=True)
                 p, n = iso.letak[i]
-                if iso.baca(iso.base + p, 4) != b"MRON":
+                if iso.baca(iso.base + p, 4) == b"Seek":
+                    d = susun_seek(iso.file(i), kamus, hitung)
+                elif iso.baca(iso.base + p, 4) == b"MRON":
+                    d = susun_mron(iso.file(i), kamus, hitung)
+                else:
                     continue
-                d = susun_mron(iso.file(i), kamus, hitung)
                 if d is not None:
                     baru[i] = d
             muat = all((len(d) + 2047) // 2048 == (iso.letak[i][1] + 2047) // 2048
@@ -513,11 +574,13 @@ def main():
         sys.exit("berkas hasil sudah ada: " + hasil)
     with open(tsv, encoding="utf-8") as f:
         kamus = dict(l.rstrip("\n").split("\t", 1) for l in f if "\t" in l)
+    pak = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gambar.pak")
+    if os.path.exists(pak):
+        muat_gambar(pak)
+        print("paket gambar: %d gambar" % len(GAMBAR))
     pasang(asal, hasil, kamus)
     if eboot:
         pasang_eboot(hasil, eboot)
-    else:
-        print("PERHATIAN: tanpa --eboot, pakai cheat perbaikan teks atau game bisa crash")
 
 
 if __name__ == "__main__":

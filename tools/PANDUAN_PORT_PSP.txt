@@ -58,3 +58,8 @@ Contoh: kotak teks berkapasitas 5/80 huruf meluber oleh teks Inggris; satu instr
 
 ## Setiap ada perbaikan atau optimasi
 Perbarui `tools/CATATAN_BUG.md` (penyebab, solusi, status, angka ukur) di repo, lalu perbarui panduan ini. Lampirkan berkas ini di chat baru supaya tata caranya dipakai lagi.
+
+## Pelajaran dari terjemahan penuh
+- Ukur kapasitas dan lebar tiap jenis kotak teks sebelum menerjemahkan massal.
+- Macet yang hanya muncul di harness: minta uji di PPSSPP lebih awal, sebelum belah dua panjang.
+- Data Install (INSDIR/INSDATA.DNS) opsional; tools/padatkan_iso.py membuangnya dari ISO.

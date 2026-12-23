@@ -117,3 +117,31 @@ warna/part custom, menukar anggota party, sebagian item maintenance, quest Seeke
   subtitle cutscene harus dipersingkat.
 - Teks: tanda ® tampil sebagai "?", nama "Senshiman/Sensiman" tidak seragam, beberapa
   pemenggalan baris jelek.
+
+## Terjemahan penuh (teks + tekstur)
+
+### Hasil di PPSSPP (laporan pengguna)
+New Game sampai battle berjalan normal. Belum diuji: selebihnya, termasuk Customize.
+
+### Macet Battle Start hanya di harness PC
+ISO asli lolos, teks cerita (psp_ins) terjemahan macet. Tidak terjadi di PPSSPP, jadi
+dianggap masalah harness. Penyelidikan dihentikan. Temuan: bank suara yang tidak diubah
+menimpa blok heap yang masih dipakai; dugaan use-after-free lama yang terpicu karena
+tata letak memori bergeser (belum terbukti).
+
+### Kapasitas dan lebar kotak teks
+- Kapasitas huruf = jumlah quad / jumlah lapis. Bantuan bawah 40, subtitle cutscene 51,
+  popup dan dialog 80 atau lebih. Terjemahan dipersingkat agar muat; tanpa patch kode.
+- Lebar baris dialog sekitar 310 satuan advance. Lebih dari itu kata terpotong.
+
+### Format yang perlu ditangani
+- Seeker board dan panduan lapangan ada di arsip SeekFile, slot 2048 byte.
+- Tekstur: AIF di chunk GAMI/RGMI/TDMR, penanda swizzle di offset 0x32 bernilai 1.
+
+### Diperbaiki (pencegahan, bukan penyebab macet yang terbukti)
+- Potongan SLZ harus genap (dibaca u16).
+- Saat blok teks RMD membesar, field 0x48, 0x4C, 0x68 ikut digeser.
+
+### Masih terbuka
+Label bertumpuk atau terpotong, beberapa nama tertukar karena kunci kamus sama,
+sekitar 26 pesan bertabel huruf lama belum diterjemahkan.
