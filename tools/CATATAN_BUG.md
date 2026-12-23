@@ -87,3 +87,21 @@ halaman, maks 112 huruf tampil per pesan (kotak min 133), 115 token (parser 512)
 ### Risiko yang perlu diuji di layar
 - Nama item sampai 27 huruf (asli 8-10) bisa tumpang tindih.
 - 830 pesan punya baris per halaman lebih banyak dari aslinya.
+
+## Penyisiran menu lapangan (harness PC, perbaikan kapasitas aktif)
+
+Tidak ada crash, heap rusak, atau macet pada: enam entri menu utama, Customize
+(part, senjata, core parts, nama, LBX player, attack function, battle items,
+maintenance), Party, Records, Settings. Belum diuji: Data Install, menerapkan
+warna/part custom, menukar anggota party, sebagian item maintenance, quest Seeker board.
+
+### Teks Inggris terpotong atau tumpang tindih (terbuka)
+- Label jenis senjata dan perisai, "Restore Defaults", kontrol gerak di Settings,
+  nama part panjang di daftar kaki, judul slot Core Parts, satu judul tag Seeker
+  board, dua nama battle item yang menempel pada jumlahnya.
+- Solusi: singkatkan terjemahan baris tersebut.
+
+### Masih Jepang
+- Pesan Seeker board dan panduan bawah layar lapangan (kalimatnya tidak ada di
+  kamus; sumbernya belum dipastikan).
+- Layar bantuan SELECT, judul layar, petunjuk tombol (tampaknya gambar).
