@@ -18,6 +18,7 @@
 #include "psprecomp/render.h"
 #include "../ge_xform.h"
 
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -187,7 +188,25 @@ static void ge_report(void) {
     }
 }
 
+static unsigned long long g_list_ns;      /* waktu CPU mengolah daftar gambar */
+
+unsigned psp_ge_list_ms(void) {
+    const unsigned ms = (unsigned)(g_list_ns / 1000000u);
+    g_list_ns = 0;
+    return ms;
+}
+
+static void run_list_inner(ge_queue *q);
+
 static void run_list(ge_queue *q) {
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    run_list_inner(q);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    g_list_ns += (unsigned long long)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
+}
+
+static void run_list_inner(ge_queue *q) {
     uint64_t budget = 1u << 22;
 
     g_ge.lists++;

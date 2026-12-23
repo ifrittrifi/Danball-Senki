@@ -167,15 +167,35 @@ static void barrier(void) {
                           VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b, 0, NULL, 0, NULL);
 }
 
+static unsigned long long g_wait_ns;    /* CPU menunggu GPU */
+
+static unsigned long long now_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (unsigned long long)t.tv_sec * 1000000000ull + (unsigned long long)t.tv_nsec;
+}
+
+unsigned psp_vk_wait_ms(void) {
+    const unsigned ms = (unsigned)(g_wait_ns / 1000000u);
+    g_wait_ns = 0;
+    return ms;
+}
+
+static void wait_fence(int f) {
+    const unsigned long long t = now_ns();
+    psp_vk_waiting = 1;
+    vkWaitForFences_(g.dev, 1, &g.fence[f], VK_TRUE, UINT64_MAX);
+    psp_vk_waiting = 0;
+    g_wait_ns += now_ns() - t;
+}
+
 /* ---- command buffers ----------------------------------------------------- */
 
 static void begin(void) {
     if (g.recording) return;
     const int f = g.frame;
     if (g.fence_pending[f]) {
-        psp_vk_waiting = 1;
-        vkWaitForFences_(g.dev, 1, &g.fence[f], VK_TRUE, UINT64_MAX);
-        psp_vk_waiting = 0;
+        wait_fence(f);
         vkResetFences_(g.dev, 1, &g.fence[f]);
         g.fence_pending[f] = 0;
     }
@@ -207,9 +227,7 @@ static void submit(int wait) {
     else g.fence_pending[f] = 1;
     g.recording = 0;
     if (wait && g.fence_pending[f]) {
-        psp_vk_waiting = 1;
-        vkWaitForFences_(g.dev, 1, &g.fence[f], VK_TRUE, UINT64_MAX);
-        psp_vk_waiting = 0;
+        wait_fence(f);
         vkResetFences_(g.dev, 1, &g.fence[f]);
         g.fence_pending[f] = 0;
     }

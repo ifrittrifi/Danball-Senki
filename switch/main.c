@@ -190,6 +190,9 @@ static void watchdog_start(void) {
     else atexit(watchdog_stop);
 }
 
+unsigned psp_ge_list_ms(void);
+static u64 present_ns;             /* waktu di vkp_present */
+
 /* Satu baris tiap ~5 detik: berapa frame per detik yang benar-benar tampil. */
 static void log_speed(void) {
     static u64 since;
@@ -215,6 +218,11 @@ static void log_speed(void) {
         if (vkp_gpu()) psp_vk_filter_stats(&count, &filter_ms);
         fprintf(stderr, "perf: %.1f fps tampil, %.1f gambar baru/detik, jeda terlama %u ms, filter tekstur %u kali %u ms\n",
                 frames * 1000.0 / (double)ms, fresh * 1000.0 / (double)ms, gap_ms, count, filter_ms);
+        /* Ke mana waktunya habis. Daftar gambar sudah termasuk filter dan sebagian tunggu GPU. */
+        fprintf(stderr, "beban: dari %u ms, daftar gambar %u ms, tunggu GPU %u ms, tampilkan %u ms\n",
+                (unsigned)ms, psp_ge_list_ms(), vkp_gpu() ? psp_vk_wait_ms() : 0u,
+                (unsigned)(present_ns / 1000000u));
+        present_ns = 0;
         since = now;
         frames = fresh = gap_ms = 0;
     }
@@ -318,7 +326,9 @@ static void frame(int stopped) {
     feed_pad();
     g_beat++;
     g_in_present = 1;
+    const u64 t0 = armGetSystemTick();
     vkp_present(stopped);
+    present_ns += armTicksToNs(armGetSystemTick() - t0);
     g_in_present = 0;
     if (!stopped) log_speed();
 }
