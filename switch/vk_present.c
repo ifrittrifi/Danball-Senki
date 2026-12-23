@@ -39,6 +39,7 @@ static int allocate(const VkMemoryRequirements *r, VkMemoryPropertyFlags want, V
 }
 
 static int W = 480, H = 272;      /* ukuran gambar: 480x272 dikali resolusi */
+static int IW, IH;                /* ukuran buffer: cukup untuk gambar maupun video */
 static int gpu_on;
 static VkPipelineCache cache;
 static int saved_pipes;
@@ -55,6 +56,8 @@ static void save_cache(void) {
 int vkp_init(int gpu, int vsync) {
     W = 480 * psp_render_scale();
     H = 272 * psp_render_scale();
+    IW = W > 960 ? W : 960;
+    IH = H > 544 ? H : 544;
     mesabo2_prepare();
     MesaBo2Config cfg;
     memset(&cfg, 0, sizeof cfg);
@@ -84,7 +87,7 @@ int vkp_init(int gpu, int vsync) {
     props(ctx.physical_device, &memory_props);
 
     for (int i = 0; i < MESABO2_FRAMES_IN_FLIGHT; i++) {
-        VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = W * H * 4,
+        VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = IW * IH * 4,
                                   .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT };
         VkMemoryRequirements r;
         if (p_vkCreateBuffer(ctx.device, &bi, NULL, &slot[i].buffer) != VK_SUCCESS) return -1;
@@ -96,7 +99,7 @@ int vkp_init(int gpu, int vsync) {
                           (void **)&slot[i].mapped) != VK_SUCCESS) return -1;
 
         VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-                                 .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { W, H, 1 }, .mipLevels = 1,
+                                 .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { IW, IH, 1 }, .mipLevels = 1,
                                  .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
                                  .tiling = VK_IMAGE_TILING_OPTIMAL,
                                  .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT };
@@ -180,22 +183,22 @@ void vkp_present(int stopped) {
     mesabo2_end_frame(&ctx, &f);
 }
 
-/* Satu frame video 480x272, direntangkan ke seluruh layar. */
-void vkp_video(const uint32_t *rgba) {
+/* Satu frame video, direntangkan ke seluruh layar. */
+void vkp_video(const uint32_t *rgba, int w, int h) {
     MesaBo2Frame f;
     if (mesabo2_begin_frame(&ctx, &f) != 0) return;
     mesabo2_transition(&ctx, &f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     const int s = (int)f.frame_slot;
-    memcpy(slot[s].mapped, rgba, 480 * 272 * 4);
+    memcpy(slot[s].mapped, rgba, (size_t)w * (size_t)h * 4);
     image_layout(f.cmd, slot[s].image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                  0, VK_ACCESS_TRANSFER_WRITE_BIT);
     VkBufferImageCopy c = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-                            .imageExtent = { 480, 272, 1 } };
+                            .imageExtent = { (uint32_t)w, (uint32_t)h, 1 } };
     p_vkCmdCopyBufferToImage(f.cmd, slot[s].buffer, slot[s].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     image_layout(f.cmd, slot[s].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                  VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
     VkImageBlit blit = {
-        .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { 480, 272, 1 } },
+        .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { w, h, 1 } },
         .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
         .dstOffsets = { { 0, 0, 0 }, { (int32_t)ctx.extent.width, (int32_t)ctx.extent.height, 1 } } };
     p_vkCmdBlitImage(f.cmd, slot[s].image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, f.image,

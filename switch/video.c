@@ -1,5 +1,6 @@
 #include "video.h"
 #include "psmf.h"
+#include "sharpen.h"
 
 #include <libavcodec/avcodec.h>
 #include <stdlib.h>
@@ -18,6 +19,8 @@ typedef struct {
     uint8_t au[8192 + AV_INPUT_BUFFER_PADDING_SIZE];
     uint32_t rgba[VIDEO_W * VIDEO_H];
     int audio_end;
+    uint32_t *big;                 /* 2 gambar SHARP_W x SHARP_H bila ditajamkan */
+    uint64_t sharpen_us;
 } player;
 
 static uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
@@ -97,7 +100,13 @@ static void show_frames(player *p, clockwork *c, const video_io *io) {
         if (now > due + 100000 && (c->decoded & 3)) { c->skipped++; continue; }   /* tertinggal: lompati */
         if (now < due) io->sleep_usec(due - now);
         convert(p, p->frame);
-        io->present(p->rgba);
+        if (p->big) {
+            uint32_t *out = p->big + SHARP_W * SHARP_H;
+            const uint64_t t0 = io->usec();
+            sharpen_2x(p->rgba, p->big, out);
+            p->sharpen_us += io->usec() - t0;
+            io->present(out, SHARP_W, SHARP_H);
+        } else io->present(p->rgba, VIDEO_W, VIDEO_H);
         const uint64_t done = io->usec();
         if (c->last && (unsigned)((done - c->last) / 1000u) > c->gap_ms) c->gap_ms = (unsigned)((done - c->last) / 1000u);
         c->last = done;
@@ -123,10 +132,11 @@ static void decode_video(player *p, const uint8_t *data, int len, clockwork *c, 
     } while (len > 0 && !c->stop);
 }
 
-int video_play(const char *path, long long at, const video_io *io, video_stats *st) {
+int video_play(const char *path, long long at, int sharpen, const video_io *io, video_stats *st) {
     int shown = -1;
     player *p = calloc(1, sizeof *p);
     if (!p) return -1;
+    if (sharpen) p->big = malloc(2u * SHARP_W * SHARP_H * 4u);   /* gagal: tanpa penajaman */
     p->vf = fopen(path, "rb");
     p->af = fopen(path, "rb");
     const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_H264);
@@ -160,6 +170,7 @@ int video_play(const char *path, long long at, const video_io *io, video_stats *
         shown = c.shown;
         st->skipped = c.skipped;
         st->gap_ms = c.gap_ms;
+        st->sharpen_us = c.shown ? (unsigned)(p->sharpen_us / (unsigned)c.shown) : 0;
     }
     if (p->parser) av_parser_close(p->parser);
     avcodec_free_context(&p->video);
@@ -168,6 +179,7 @@ int video_play(const char *path, long long at, const video_io *io, video_stats *
     av_frame_free(&p->frame);
     if (p->vf) fclose(p->vf);
     if (p->af) fclose(p->af);
+    free(p->big);
     free(p);
     return shown;
 }

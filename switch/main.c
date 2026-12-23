@@ -49,7 +49,7 @@ static PadState g_pad;
  * GPU hanya menampilkan gambar jadi, penggambarannya sendiri di CPU. */
 static void boost_off(void) { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
 
-static int g_want_gpu = 1, g_want_boost = 1, g_want_video = 1, g_want_vsync = 0;
+static int g_want_gpu = 1, g_want_boost = 1, g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
 
 static void load_config(void) {
     int scale = 4, texscale = 2;
@@ -64,6 +64,7 @@ static void load_config(void) {
             if (sscanf(line, " gpu = %d", &v) == 1) g_want_gpu = v;
             if (sscanf(line, " video = %d", &v) == 1) g_want_video = v;
             if (sscanf(line, " vsync = %d", &v) == 1) g_want_vsync = v != 0;
+            if (sscanf(line, " penajaman_video = %d", &v) == 1) g_want_sharpen = v != 0;
         }
         fclose(f);
     } else if ((f = fopen(DIR "config.ini", "w")) != NULL) {
@@ -77,6 +78,8 @@ static void load_config(void) {
               "gpu=1\n"
               "# video=1: cutscene diputar (A, B atau + untuk melewati). 0: semua dilewati.\n"
               "video=1\n"
+              "# penajaman_video=1: garis tepi video dipertegas. 0: apa adanya.\n"
+              "penajaman_video=1\n"
               "# vsync=0: tempo diatur jam game saja. 1: tampilan menunggu layar.\n"
               "vsync=0\n"
               "# boost: hanya berlaku bila gpu=0. CPU dinaikkan ke 1,78 GHz.\n"
@@ -245,10 +248,11 @@ static void play_movie(void) {
     g_in_video = 1;
     psp_threadman_set_realtime(0);
     padUpdate(&g_pad);
-    video_stats st = { 0, 0 };
-    const int shown = video_play(DIR "Danball-Senki.iso", (long long)at, &io, &st);
+    video_stats st = { 0, 0, 0 };
+    const int shown = video_play(DIR "Danball-Senki.iso", (long long)at, g_want_sharpen, &io, &st);
     audio_video_stop();
-    fprintf(stderr, "video: selesai, %d frame, %d dilompati, jeda terlama %u ms\n", shown, st.skipped, st.gap_ms);
+    fprintf(stderr, "video: selesai, %d frame, %d dilompati, jeda terlama %u ms, penajaman %u us/frame\n",
+            shown, st.skipped, st.gap_ms, st.sharpen_us);
     /* Tombol untuk melewati jangan sampai terbaca game. */
     while (appletMainLoop() && (padGetButtons(&g_pad) & VIDEO_SKIP)) {
         svcSleepThread(10000000);

@@ -66,6 +66,7 @@ resolusi=4
 filter_tekstur=2
 gpu=1
 video=1
+penajaman_video=1
 vsync=0
 boost=1
 ```
@@ -79,6 +80,8 @@ Nilai di `config.ini` yang sudah ada tidak diubah oleh versi baru; edit sendiri 
 `filter_tekstur=1` mematikan filter (paling ringan). Tekstur di atas 256x256 dan yang terus berubah tidak difilter.
 
 `video=1` (bawaan): cutscene diputar, A/B/+ untuk melewati. Memakai FFmpeg (`switch-ffmpeg`, dibangun dengan GPL, jadi NRO-nya berlisensi GPL).
+
+`penajaman_video=1` (bawaan): video diperbesar ke 960x544 lalu garis tepinya dipertegas. `0`: apa adanya. Waktu per frame tercatat di log.
 
 `boost` hanya berlaku bila `gpu=0`: menaikkan CPU ke 1,78 GHz (sistem menurunkan clock GPU sebagai gantinya).
 
