@@ -106,7 +106,8 @@ static void test_sprite(void) {
 
     CHECK(psp_ge_pixels() == 100 * 100, "sprite pixel count: %llu (want 10000)",
           (unsigned long long)psp_ge_pixels());
-    CHECK(pixel(150, 100) == 0xFF0000FFu, "sprite interior: 0x%08X", pixel(150, 100));
+    /* Alpha is the stencil buffer: drawing leaves it as it was (0 here). */
+    CHECK(pixel(150, 100) == 0x000000FFu, "sprite interior: 0x%08X", pixel(150, 100));
     CHECK(pixel(99, 100) == 0, "left of sprite should be untouched: 0x%08X", pixel(99, 100));
     CHECK(pixel(150, 49) == 0, "above sprite should be untouched: 0x%08X", pixel(150, 49));
     /* Half-open on the far edge, so adjacent sprites tile without overlapping. */
@@ -125,7 +126,7 @@ static void test_triangle(void) {
 
     CHECK(psp_ge_pixels() > 4000, "triangle should cover ~5000 px, got %llu",
           (unsigned long long)psp_ge_pixels());
-    CHECK(pixel(20, 20) == 0xFF00FF00u, "inside triangle: 0x%08X", pixel(20, 20));
+    CHECK(pixel(20, 20) == 0x0000FF00u, "inside triangle: 0x%08X", pixel(20, 20));
     /* The hypotenuse runs from (110,10) to (10,110); (100,100) is well past it. */
     CHECK(pixel(100, 100) == 0, "outside hypotenuse: 0x%08X", pixel(100, 100));
 }
@@ -141,7 +142,7 @@ static void test_winding(void) {
     vertex(2, 110, 10, 0xFFFFFFFFu);
     cmd(0x04, (3u << 16) | 3);
     end_list();
-    CHECK(pixel(20, 20) == 0xFFFFFFFFu, "reversed winding still fills: 0x%08X",
+    CHECK(pixel(20, 20) == 0x00FFFFFFu, "reversed winding still fills: 0x%08X",
           pixel(20, 20));
 }
 
@@ -158,7 +159,7 @@ static void test_clipping(void) {
 
     CHECK(psp_ge_pixels() == 50 * 50, "clipped sprite: %llu (want 2500)",
           (unsigned long long)psp_ge_pixels());
-    CHECK(pixel(0, 0) == 0xFFFF0000u, "clipped sprite covers origin");
+    CHECK(pixel(0, 0) == 0x00FF0000u, "clipped sprite covers origin");
     CHECK(pixel(479, 271) == 0, "far corner untouched: 0x%08X", pixel(479, 271));
 }
 
@@ -226,7 +227,7 @@ static void test_3d_depth_texture(void) {
     vertex3d(VERTS + 120, 0, 1, 0xFF0000FFu, 0.0f, 0.5f, -0.5f);
     cmd(0x04, (3u << 16) | 3);
     end_list();
-    CHECK(pixel(240, 140) == 0xFF00FFFFu, "textured 3D triangle: 0x%08X", pixel(240, 140));
+    CHECK(pixel(240, 140) == 0x0000FFFFu, "textured 3D triangle: 0x%08X", pixel(240, 140));
     CHECK(pixel(10, 10) == 0, "outside stays clear: 0x%08X", pixel(10, 10));
 }
 
@@ -260,7 +261,7 @@ static void test_through_textured(void) {
         }
         cmd(0x04, (6u << 16) | 2);
         end_list();
-        CHECK(pixel(20, 14) == 0xFF0000FFu, "through textured sprite mode %d: 0x%08X", mode, pixel(20, 14));
+        CHECK(pixel(20, 14) == 0x000000FFu, "through textured sprite mode %d: 0x%08X", mode, pixel(20, 14));
     }
 }
 
@@ -276,8 +277,8 @@ static void test_triangle_strip(void) {
     end_list();
 
     /* Two triangles sharing an edge tile the square without a seam. */
-    CHECK(pixel(20, 20) == 0xFFFFFFFFu, "strip tri 0: 0x%08X", pixel(20, 20));
-    CHECK(pixel(100, 100) == 0xFFFFFFFFu, "strip tri 1: 0x%08X", pixel(100, 100));
+    CHECK(pixel(20, 20) == 0x00FFFFFFu, "strip tri 0: 0x%08X", pixel(20, 20));
+    CHECK(pixel(100, 100) == 0x00FFFFFFu, "strip tri 1: 0x%08X", pixel(100, 100));
 }
 
 /* The backend interface itself. The software path is the reference every other
