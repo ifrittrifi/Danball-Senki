@@ -14,6 +14,7 @@
 #include "vk_present.h"
 #include "audio.h"
 #include "video.h"
+#include "unlock.h"
 #include "rpool.h"
 #include <psprecomp/overlay.h>
 #include <psprecomp/render.h>
@@ -108,6 +109,16 @@ static void apply_money(void) {
         psp_write32(state + 0x4C, (uint32_t)(cheat_money > 99999999 ? 99999999 : cheat_money));
 }
 
+/* unlock_all_parts: diperiksa sekitar sekali sedetik, agar berlaku juga setelah
+ * memuat save. Hasilnya ikut tersimpan bila game disimpan. */
+static int cheat_unlock;
+static void apply_unlock(void) {
+    static unsigned tick;
+    if (!cheat_unlock || ++tick % 60) return;
+    const int added = dsw_unlock_parts();
+    if (added) fprintf(stderr, "cheat: unlock_all_parts menambah %d\n", added);
+}
+
 /* cheat.ini di folder game; dibuat (semua mati) bila belum ada. */
 static void load_cheats(void) {
     FILE *f = fopen(DIR "cheat.ini", "r");
@@ -119,6 +130,7 @@ static void load_cheats(void) {
             if (sscanf(line, " regen_battery = %d", &v) == 1) dsw_cheat_bp = v;
             char word[8];
             if (sscanf(line, " money = %d", &v) == 1) cheat_money = v;
+            if (sscanf(line, " unlock_all_parts = %7s", word) == 1) cheat_unlock = is_true(word);
             if (sscanf(line, " unlimited_tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
             if (sscanf(line, " unlimited_ammo = %7s", word) == 1) dsw_cheat_ammo = is_true(word);
         }
@@ -127,6 +139,8 @@ static void load_cheats(void) {
         fputs("# Cheat. Dibaca saat game dibuka.\n"
               "# money: uang dibuat tetap sebesar angka ini, misalnya money=99999999. 0 = mati.\n"
               "money=0\n"
+              "# unlock_all_parts: true = semua part LBX, senjata, dan part inti diberikan (ikut tersimpan).\n"
+              "unlock_all_parts=false\n"
               "# regen_health, regen_battery: jumlah yang pulih tiap detik (pemain), misalnya regen_health=10. 0 = mati.\n"
               "regen_health=0\n"
               "regen_battery=0\n"
@@ -135,7 +149,7 @@ static void load_cheats(void) {
               "unlimited_ammo=false\n", f);
         fclose(f);
     }
-    fprintf(stderr, "cheat: money %d\n", cheat_money);
+    fprintf(stderr, "cheat: money %d, unlock_all_parts %s\n", cheat_money, cheat_unlock ? "true" : "false");
     fprintf(stderr, "cheat: regen_health %d, regen_battery %d, unlimited_tension %s, unlimited_ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
             dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false");
 }
@@ -348,7 +362,7 @@ static void frame(int stopped) {
     if (!stopped) log_speed();
 }
 
-static void on_vblank(void) { apply_money(); frame(0); }
+static void on_vblank(void) { apply_money(); apply_unlock(); frame(0); }
 
 void psp_unimplemented(uint32_t addr, const char *what) {
     fprintf(stderr, "UNIMPLEMENTED at 0x%08X: %s\n", addr, what);
