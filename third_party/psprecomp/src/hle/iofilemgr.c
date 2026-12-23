@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #  include <io.h>
@@ -115,8 +116,15 @@ uint64_t psp_io_bytes_read(void) { return g_bytes_read; }
 
 /* Pembacaan terakhir dari disc yang diawali "PSMF" (kepala video), untuk pemutar
  * video di luar HLE. Nilai kembali = sudah berapa kali terjadi. */
+static uint64_t g_read_us, g_read_bytes;   /* sejak psp_io_read_stats terakhir */
 static unsigned g_psmf_reads;
 static int64_t g_psmf_pos;
+void psp_io_read_stats(unsigned *ms, unsigned *kb) {
+    *ms = (unsigned)(g_read_us / 1000u);
+    *kb = (unsigned)(g_read_bytes / 1024u);
+    g_read_us = g_read_bytes = 0;
+}
+
 unsigned psp_io_psmf_read(int64_t *pos) {
     if (pos) *pos = g_psmf_pos;
     return g_psmf_reads;
@@ -390,7 +398,12 @@ static int32_t do_read(io_file *h, uint32_t dst, uint32_t size) {
     uint8_t *tmp = (uint8_t *)malloc(size);
     if (!tmp) return (int32_t)0x80020190u;
     const int64_t pos = (int64_t)ftell(h->f);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     size_t got = fread(tmp, 1, size, h->f);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    g_read_us += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000ll + (t1.tv_nsec - t0.tv_nsec) / 1000);
+    g_read_bytes += got;
     if (h->disc && g_npatch && got) apply_patches(tmp, pos, got);
     /* PES6PORT: PES6_DISC_READ_LOG=file lists every read of the disc image as
      * "<vblank> <image offset> <bytes>" (which archive members a scene loads). */

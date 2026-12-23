@@ -269,6 +269,10 @@ static void log_speed(void) {
                 (unsigned)ms, psp_ge_list_ms(), vkp_gpu() ? psp_vk_wait_ms() : 0u,
                 (unsigned)(present_ns / 1000000u));
         if (vkp_gpu()) fprintf(stderr, "beban: filter dari simpanan %u kali\n", psp_vk_filter_hits());
+        unsigned read_ms, read_kb;
+        psp_io_read_stats(&read_ms, &read_kb);
+        fprintf(stderr, "beban: baca SD %u KB dalam %u ms, detik ke-%u\n", read_kb, read_ms,
+                (unsigned)(armTicksToNs(now) / 1000000000u));
         present_ns = 0;
         since = now;
         frames = fresh = gap_ms = 0;
