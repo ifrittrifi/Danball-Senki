@@ -66,6 +66,7 @@ resolusi=4
 filter_tekstur=2
 gpu=1
 video=1
+vsync=0
 boost=1
 ```
 

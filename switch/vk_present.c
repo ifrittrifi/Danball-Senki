@@ -52,14 +52,17 @@ static void save_cache(void) {
     mesabo2_pipeline_cache_save(&ctx, cache, CACHE_PATH);
 }
 
-int vkp_init(int gpu) {
+int vkp_init(int gpu, int vsync) {
     W = 480 * psp_render_scale();
     H = 272 * psp_render_scale();
     mesabo2_prepare();
     MesaBo2Config cfg;
     memset(&cfg, 0, sizeof cfg);
     cfg.app_name = "Danball Senki W";
-    cfg.vsync = 1;
+    /* Jam game 59,94 Hz sedangkan layar 60 Hz. Kalau tampilan menunggu vsync (FIFO), keduanya
+     * saling tabrak berkala; tanpa menunggu, hanya jam game yang mengatur tempo. */
+    cfg.vsync = vsync;
+    cfg.immediate_ok = !vsync;
     cfg.fps_counter = 1;
     /* Bawaan libnx selalu 1280x720, juga saat di dock. Resolusi 3 dan 4 memakai keluaran
      * 1920x1080 di handheld maupun dock (di handheld sistem mengecilkannya ke layar 720p). */
