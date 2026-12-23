@@ -26,6 +26,8 @@ typedef struct {
 /* Create the renderer and make it the active backend. 0 on success. */
 int  psp_vk_init(const psp_vk_host *host, int scale);
 void psp_vk_shutdown(void);
+/* Pembesaran tekstur dengan penjaga tepi: 1 (mati), 2 atau 4. */
+void psp_vk_set_texture_scale(int scale);
 /* Pipelines compiled so far: when it grows, the cache is worth saving. */
 int  psp_vk_pipelines(void);
 

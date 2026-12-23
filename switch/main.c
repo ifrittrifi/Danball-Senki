@@ -3,6 +3,7 @@
 #include <psprecomp/cpu.h>
 #include <psprecomp/mem.h>
 #include <psprecomp/hle.h>
+#include <psprecomp/render_vk.h>
 #include <psprecomp/dispatch.h>
 #include <switch.h>
 #include <stdio.h>
@@ -49,22 +50,25 @@ static void boost_off(void) { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
 static int g_want_gpu = 1, g_want_boost = 1;
 
 static void load_config(void) {
-    int scale = 2;
+    int scale = 2, texscale = 2;
     FILE *f = fopen(DIR "config.ini", "r");
     if (f) {
         char line[128];
         int v;
         while (fgets(line, sizeof line, f)) {
             if (sscanf(line, " resolusi = %d", &v) == 1) scale = v;
+            if (sscanf(line, " filter_tekstur = %d", &v) == 1) texscale = v;
             if (sscanf(line, " boost = %d", &v) == 1) g_want_boost = v;
             if (sscanf(line, " gpu = %d", &v) == 1) g_want_gpu = v;
         }
         fclose(f);
     } else if ((f = fopen(DIR "config.ini", "w")) != NULL) {
         fputs("# Resolusi gambar, kelipatan 480x272 PSP: 1, 2, 3 atau 4.\n"
-              "# Handheld (layar 720p) pakai 3; dock (1080p) boleh 4.\n"
+              "# Berlaku sama di handheld dan dock.\n"
               "# Makin besar makin berat (2x = 4 kali lebih banyak piksel).\n"
               "resolusi=2\n"
+              "# Filter tekstur supaya gambar tidak buram: 1 = mati, 2 atau 4 (lebih halus, lebih berat).\n"
+              "filter_tekstur=2\n"
               "# gpu=1: digambar GPU. 0: digambar CPU (cadangan bila grafis GPU bermasalah).\n"
               "gpu=1\n"
               "# boost: hanya berlaku bila gpu=0. CPU dinaikkan ke 1,78 GHz.\n"
@@ -72,6 +76,8 @@ static void load_config(void) {
         fclose(f);
     }
     psp_render_set_scale(scale);
+    psp_vk_set_texture_scale(texscale);
+    fprintf(stderr, "config: filter_tekstur %d\n", texscale);
     fprintf(stderr, "config: resolusi %d, gpu %d\n", psp_render_scale(), g_want_gpu);
 }
 

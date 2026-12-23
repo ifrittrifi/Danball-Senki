@@ -8,6 +8,7 @@
 #include "psprecomp/render.h"
 #include "psprecomp/mem.h"
 #include "shaders/ge_spv.h"
+#include "texfilter.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -37,6 +38,8 @@ INSTANCE_FUNCS(DECLARE)
 DEVICE_FUNCS(DECLARE)
 
 #define FRAMES     2
+static int g_texscale = 1;       /* pembesaran tekstur: 1, 2 atau 4 */
+static uint32_t *g_up[2];
 #define VERT_BYTES (6u << 20)
 #define STAGE_BYTES (12u << 20)
 #define MAX_TARGETS 16
@@ -724,16 +727,28 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
             psp_texture_info ti;
             if (psp_render_texture(st, &ti) && ti.slot < 256) {
                 gpu_tex *gt = &g.tex[ti.slot];
-                if (gt->im.image && (gt->im.w != ti.w || gt->im.h != ti.h)) {
+                /* Pembesaran tekstur: sampai g_texscale kali, paling besar 1024.
+                 * Koordinat tekstur ternormalisasi, jadi shader tidak perlu tahu. */
+                int s = 1;
+                while (s < g_texscale && ti.w * s * 2 <= 1024 && ti.h * s * 2 <= 1024 && g_up[0]) s *= 2;
+                if (gt->im.image && (gt->im.w != ti.w * s || gt->im.h != ti.h * s)) {
                     idle();
                     drop_sets(gt->sets);
                     destroy_image(&gt->im);
                 }
                 if (!gt->im.image) {
-                    if (make_image(&gt->im, ti.w, ti.h, VK_FORMAT_R8G8B8A8_UNORM, TEX_USAGE)) return;
+                    if (make_image(&gt->im, ti.w * s, ti.h * s, VK_FORMAT_R8G8B8A8_UNORM, TEX_USAGE)) return;
                     gt->gen = 0;
                 }
-                if (gt->gen != ti.gen) { upload(&gt->im, ti.px, 0, 0, ti.w, ti.h); gt->gen = ti.gen; }
+                if (gt->gen != ti.gen) {
+                    const uint32_t *px = ti.px;
+                    for (int k = 1, n = 0; k < s; k *= 2, n ^= 1) {
+                        tf_scale2x(px, ti.w * k, ti.h * k, g_up[n]);
+                        px = g_up[n];
+                    }
+                    upload(&gt->im, px, 0, 0, ti.w * s, ti.h * s);
+                    gt->gen = ti.gen;
+                }
                 pc.tex[0] = 1.0f / (float)ti.w; pc.tex[1] = 1.0f / (float)ti.h;
                 set = descriptor(gt->sets, &gt->im, kind);
                 flags |= 1;
@@ -945,6 +960,11 @@ static const psp_render_backend backend = { "vulkan", vk_backend_init, vk_backen
 
 #define CHECK(x) do { if ((x) != VK_SUCCESS) { fprintf(stderr, "vulkan: gagal di baris %d\n", __LINE__); return -1; } } while (0)
 
+void psp_vk_set_texture_scale(int scale) {
+    g_texscale = scale >= 4 ? 4 : scale >= 2 ? 2 : 1;
+    for (int i = 0; i < 256; i++) g.tex[i].gen = 0;      /* unggah ulang */
+}
+
 int psp_vk_init(const psp_vk_host *host, int scale) {
     memset(&g, 0, sizeof g);
     g.h = *host;
@@ -1018,6 +1038,9 @@ int psp_vk_init(const psp_vk_host *host, int scale) {
             .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE };
         CHECK(vkCreateSampler_(g.dev, &si, NULL, &g.sampler[i]));
     }
+    for (int i = 0; i < 2; i++)       /* tanpa memori: tekstur tidak dibesarkan */
+        if (!g_up[i]) g_up[i] = (uint32_t *)malloc(1024u * 1024u * 4u);
+    if (!g_up[1]) { free(g_up[0]); g_up[0] = NULL; }
     if (make_image(&g.white, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, TEX_USAGE)) return -1;
     const uint32_t white = 0xFFFFFFFFu;
     upload(&g.white, &white, 0, 0, 1, 1);
