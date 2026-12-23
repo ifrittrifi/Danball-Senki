@@ -62,12 +62,12 @@ game dimuat dari situ.
 `sdmc:/switch/Danball-Senki/config.ini` dibuat otomatis saat pertama dijalankan:
 
 ```
-resolusi=2
+resolusi=4
 gpu=1
 boost=1
 ```
 
-Angkanya kelipatan resolusi asli PSP: `1` = 480x272, `2` = 960x544 (bawaan), `3` = 1440x816, `4` = 1920x1088. Makin besar makin berat.
+Angkanya kelipatan resolusi asli PSP: `1` = 480x272, `2` = 960x544, `3` = 1440x816, `4` = 1920x1088 (bawaan). Makin besar makin berat.
 
 `gpu=1` (bawaan): semua piksel digambar GPU lewat Vulkan; CPU mengurus logika game, posisi titik, dan membaca tekstur. `gpu=0` kembali ke penggambar CPU bila grafisnya bermasalah.
 
