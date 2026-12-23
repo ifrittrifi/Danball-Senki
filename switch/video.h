@@ -15,6 +15,8 @@ typedef struct {
     int (*stop)(void);                                 /* 1 = pemain melewati video */
 } video_io;
 
+typedef struct { int skipped; unsigned gap_ms; } video_stats;   /* frame dilompati, jeda terlama */
+
 /* Putar PSMF yang dimulai di posisi `at` pada berkas `path`. Selesai atau dilewati:
  * jumlah frame yang tampil. Gagal dibuka: -1. */
-int video_play(const char *path, long long at, const video_io *io);
+int video_play(const char *path, long long at, const video_io *io, video_stats *st);

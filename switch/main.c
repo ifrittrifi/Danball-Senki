@@ -245,9 +245,10 @@ static void play_movie(void) {
     g_in_video = 1;
     psp_threadman_set_realtime(0);
     padUpdate(&g_pad);
-    const int shown = video_play(DIR "Danball-Senki.iso", (long long)at, &io);
+    video_stats st = { 0, 0 };
+    const int shown = video_play(DIR "Danball-Senki.iso", (long long)at, &io, &st);
     audio_video_stop();
-    fprintf(stderr, "video: selesai, %d frame\n", shown);
+    fprintf(stderr, "video: selesai, %d frame, %d dilompati, jeda terlama %u ms\n", shown, st.skipped, st.gap_ms);
     /* Tombol untuk melewati jangan sampai terbaca game. */
     while (appletMainLoop() && (padGetButtons(&g_pad) & VIDEO_SKIP)) {
         svcSleepThread(10000000);

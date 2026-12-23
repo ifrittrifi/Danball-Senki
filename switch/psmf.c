@@ -4,14 +4,31 @@
 static uint32_t be32(const uint8_t *b) { return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; }
 
 static int get(psmf *p, uint8_t *out, int n) {
-    if (p->pos + n > p->end || fseek(p->f, (long)p->pos, SEEK_SET) || fread(out, 1, (size_t)n, p->f) != (size_t)n) return 0;
-    p->pos += n;
+    if (p->pos + n > p->end) return 0;
+    while (n > 0) {
+        if (p->pos < p->bpos || p->pos >= p->bpos + p->blen) {
+            long long left = p->end - p->pos;
+            const size_t want = left < PSMF_BUF ? (size_t)left : PSMF_BUF;
+            if (fseek(p->f, (long)p->pos, SEEK_SET)) return 0;
+            p->blen = (int)fread(p->buf, 1, want, p->f);
+            p->bpos = p->pos;
+            p->reads++;
+            if (p->blen <= 0) return 0;
+        }
+        const int at = (int)(p->pos - p->bpos);
+        const int k = p->blen - at < n ? p->blen - at : n;
+        memcpy(out, p->buf + at, (size_t)k);
+        out += k;
+        p->pos += k;
+        n -= k;
+    }
     return 1;
 }
 
 int psmf_open(psmf *p, FILE *f, long long at) {
     uint8_t h[16];
-    p->f = f; p->pos = at; p->end = at + 16; p->alen = 0;
+    p->f = f; p->pos = at; p->end = at + 16; p->alen = 0; p->bpos = 0; p->blen = 0; p->reads = 0;
+    setvbuf(f, NULL, _IONBF, 0);                  /* sudah dibuffer sendiri */
     if (!get(p, h, 16) || memcmp(h, "PSMF", 4)) return -1;
     const uint32_t off = be32(h + 8), size = be32(h + 12);
     if (off < 16 || off > 0x10000u || !size) return -1;

@@ -3,12 +3,18 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#define PSMF_BUF (256 * 1024)      /* dibaca dari SD per blok, bukan per paket */
+
 typedef struct {
     FILE *f;
     long long pos, end;          /* posisi baca dan akhir aliran di berkas */
     uint8_t pkt[65536];
     uint8_t audio[16384];        /* sisa data audio yang belum jadi satu frame */
     int alen;
+    long long bpos;              /* posisi berkas untuk buf[0] */
+    int blen;
+    unsigned reads;              /* berapa kali membaca berkas */
+    uint8_t buf[PSMF_BUF];
 } psmf;
 
 enum { PSMF_END, PSMF_VIDEO, PSMF_AUDIO };

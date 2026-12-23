@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define AUDIO_TARGET 8192          /* cadangan suara, ~170 ms */
+#define AUDIO_TARGET 12000         /* cadangan suara, ~250 ms */
 
 typedef struct {
     psmf vin, ain;                 /* dibaca terpisah: gambar dan suara tidak saling menunggu */
@@ -85,7 +85,7 @@ static void feed_audio(player *p, const video_io *io) {
     }
 }
 
-typedef struct { uint64_t start; int decoded, shown, stop; } clockwork;
+typedef struct { uint64_t start, last; int decoded, shown, stop, skipped; unsigned gap_ms; } clockwork;
 
 /* Tampilkan semua frame yang sudah keluar dari dekoder, masing-masing pada waktunya. */
 static void show_frames(player *p, clockwork *c, const video_io *io) {
@@ -94,10 +94,13 @@ static void show_frames(player *p, clockwork *c, const video_io *io) {
         feed_audio(p, io);
         if (io->stop()) { c->stop = 1; break; }
         const uint64_t now = io->usec();
-        if (now > due + 100000 && (c->decoded & 3)) continue;          /* tertinggal: lompati */
+        if (now > due + 100000 && (c->decoded & 3)) { c->skipped++; continue; }   /* tertinggal: lompati */
         if (now < due) io->sleep_usec(due - now);
         convert(p, p->frame);
         io->present(p->rgba);
+        const uint64_t done = io->usec();
+        if (c->last && (unsigned)((done - c->last) / 1000u) > c->gap_ms) c->gap_ms = (unsigned)((done - c->last) / 1000u);
+        c->last = done;
         c->shown++;
     }
 }
@@ -120,7 +123,7 @@ static void decode_video(player *p, const uint8_t *data, int len, clockwork *c, 
     } while (len > 0 && !c->stop);
 }
 
-int video_play(const char *path, long long at, const video_io *io) {
+int video_play(const char *path, long long at, const video_io *io, video_stats *st) {
     int shown = -1;
     player *p = calloc(1, sizeof *p);
     if (!p) return -1;
@@ -155,6 +158,8 @@ int video_play(const char *path, long long at, const video_io *io) {
             c.stop = io->stop();
         }
         shown = c.shown;
+        st->skipped = c.skipped;
+        st->gap_ms = c.gap_ms;
     }
     if (p->parser) av_parser_close(p->parser);
     avcodec_free_context(&p->video);
