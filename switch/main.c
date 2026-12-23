@@ -187,17 +187,30 @@ static void watchdog_start(void) {
 /* Satu baris tiap ~5 detik: berapa frame per detik yang benar-benar tampil. */
 static void log_speed(void) {
     static u64 since;
-    static unsigned frames;
+    static unsigned frames, fresh, gap_ms;
+    static uint32_t last_fb;
+    static u64 flipped;
     const u64 now = armGetSystemTick();
+    /* Layar ditampilkan tiap vblank walau game belum selesai menggambar; yang terasa
+     * adalah seberapa sering game berganti framebuffer. */
+    const uint32_t fb = psp_display_framebuffer();
+    if (fb != last_fb) {
+        const unsigned g = flipped ? (unsigned)(armTicksToNs(now - flipped) / 1000000u) : 0;
+        if (g > gap_ms) gap_ms = g;
+        last_fb = fb;
+        flipped = now;
+        fresh++;
+    }
     if (!since) since = now;
     frames++;
     const u64 ms = armTicksToNs(now - since) / 1000000u;
     if (ms >= 5000) {
         unsigned count = 0, filter_ms = 0;
         if (vkp_gpu()) psp_vk_filter_stats(&count, &filter_ms);
-        fprintf(stderr, "perf: %.1f fps, filter tekstur %u kali %u ms\n", frames * 1000.0 / (double)ms, count, filter_ms);
+        fprintf(stderr, "perf: %.1f fps tampil, %.1f gambar baru/detik, jeda terlama %u ms, filter tekstur %u kali %u ms\n",
+                frames * 1000.0 / (double)ms, fresh * 1000.0 / (double)ms, gap_ms, count, filter_ms);
         since = now;
-        frames = 0;
+        frames = fresh = gap_ms = 0;
     }
 }
 
