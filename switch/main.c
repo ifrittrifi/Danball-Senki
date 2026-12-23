@@ -179,6 +179,18 @@ static void dump_memory(void) {
             (unsigned)psp_display_framebuffer(), (unsigned)psp_display_stride(), psp_display_format());
 }
 
+/* Sekali per sesi: memori PSP saat macet, untuk mencari data yang rusak. */
+static void dump_hang(void) {
+    static int done;
+    if (done++) return;
+    FILE *f = fopen(DIR "macet.bin", "wb");
+    if (!f) return;
+    fwrite(psp_mem.vram, 1, PSP_VRAM_SIZE, f);
+    fwrite(psp_mem.ram, 1, PSP_RAM_SIZE, f);
+    fclose(f);
+    fprintf(stderr, "MACET: memori disimpan ke macet.bin\n");
+}
+
 /* ---- pencatat macet ---------------------------------------------------------- */
 
 static volatile unsigned g_beat;          /* naik tiap frame */
@@ -199,7 +211,13 @@ static void watchdog(void *arg) {
             fprintf(stderr, "MACET %us: %s%s, ra %08X sp %08X a0 %08X a1 %08X v0 %08X s0 %08X\n", still,
                     g_in_present ? "saat menampilkan" : "di kode game", psp_vk_waiting ? " (menunggu GPU)" : "",
                     r[PSP_REG_RA], r[PSP_REG_SP], r[PSP_REG_A0], r[PSP_REG_A1], r[PSP_REG_V0], r[PSP_REG_S0]);
-            if (still == 6) psp_hle_dump_recent(stderr);
+            if (still == 6) {
+                psp_hle_dump_recent(stderr);
+                for (int i = 0; i < 32; i += 8)
+                    fprintf(stderr, "MACET r%02d: %08X %08X %08X %08X %08X %08X %08X %08X\n", i, r[i], r[i + 1],
+                            r[i + 2], r[i + 3], r[i + 4], r[i + 5], r[i + 6], r[i + 7]);
+                if (!g_in_present) dump_hang();
+            }
         }
     }
 }
