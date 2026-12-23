@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "vk_present.h"
 #include "audio.h"
@@ -83,6 +84,9 @@ static void load_config(void) {
 
 extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;
 
+/* "true" (huruf besar/kecil bebas) menyalakan; "1" dari berkas lama juga diterima. */
+static int is_true(const char *w) { return !strcasecmp(w, "true") || !strcmp(w, "1"); }
+
 /* cheat.ini di folder game; dibuat (semua mati) bila belum ada. */
 static void load_cheats(void) {
     FILE *f = fopen(DIR "cheat.ini", "r");
@@ -92,22 +96,23 @@ static void load_cheats(void) {
         while (fgets(line, sizeof line, f)) {
             if (sscanf(line, " lp = %d", &v) == 1) dsw_cheat_lp = v;
             if (sscanf(line, " bp = %d", &v) == 1) dsw_cheat_bp = v;
-            if (sscanf(line, " tension = %d", &v) == 1) dsw_cheat_tension = v;
-            if (sscanf(line, " ammo = %d", &v) == 1) dsw_cheat_ammo = v;
+            char word[8];
+            if (sscanf(line, " tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
+            if (sscanf(line, " ammo = %7s", word) == 1) dsw_cheat_ammo = is_true(word);
         }
         fclose(f);
     } else if ((f = fopen(DIR "cheat.ini", "w")) != NULL) {
-        fputs("# Cheat battle. 0 = mati. Dibaca saat game dibuka.\n"
-              "# lp, bp: jumlah yang pulih tiap detik (pemain), misalnya lp=10.\n"
+        fputs("# Cheat battle. Dibaca saat game dibuka.\n"
+              "# lp, bp: jumlah yang pulih tiap detik (pemain), misalnya lp=10. 0 = mati.\n"
               "lp=0\n"
               "bp=0\n"
-              "# tension, ammo: 1 = tidak berkurang (berlaku juga untuk musuh).\n"
-              "tension=0\n"
-              "ammo=0\n", f);
+              "# tension, ammo: true = tidak berkurang (berlaku juga untuk musuh), false = mati.\n"
+              "tension=false\n"
+              "ammo=false\n", f);
         fclose(f);
     }
-    fprintf(stderr, "cheat: lp %d, bp %d, tension %d, ammo %d\n",
-            dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo);
+    fprintf(stderr, "cheat: lp %d, bp %d, tension %s, ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
+            dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false");
 }
 
 /* Boost CPU menurunkan clock GPU ke minimum: hanya untuk mode CPU. */
