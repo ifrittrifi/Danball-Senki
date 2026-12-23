@@ -62,6 +62,7 @@ static void load_config(void) {
         fclose(f);
     } else if ((f = fopen(DIR "config.ini", "w")) != NULL) {
         fputs("# Resolusi gambar, kelipatan 480x272 PSP: 1, 2, 3 atau 4.\n"
+              "# Handheld (layar 720p) pakai 3; dock (1080p) boleh 4.\n"
               "# Makin besar makin berat (2x = 4 kali lebih banyak piksel).\n"
               "resolusi=2\n"
               "# gpu=1: digambar GPU. 0: digambar CPU (cadangan bila grafis GPU bermasalah).\n"

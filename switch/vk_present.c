@@ -1,5 +1,6 @@
 /* Tampilan ke layar. Mode GPU: gambar hasil render_vk.c langsung di-blit ke swapchain.
  * Mode CPU: framebuffer PSP (di VRAM tamu) -> buffer staging -> gambar RGBA8 -> blit. */
+#include <switch.h>
 #include "vk_present.h"
 
 #include <mesabo2/mesabo2.h>
@@ -61,6 +62,12 @@ int vkp_init(int gpu) {
     cfg.app_name = "Danball Senki W";
     cfg.vsync = 1;
     cfg.fps_counter = 1;
+    /* Bawaan libnx selalu 1280x720, juga saat di dock (lalu direntangkan konsol). Di
+     * dock minta 1920x1080 supaya resolusi 3 dan 4 sampai ke TV. Dibaca saat mulai saja. */
+    if (appletGetOperationMode() == AppletOperationMode_Console) {
+        cfg.width = 1920;
+        cfg.height = 1080;
+    }
     static VkPhysicalDeviceFeatures features;
     features.dualSrcBlend = VK_TRUE;          /* faktor campur 2x alpha */
     cfg.features = &features;
