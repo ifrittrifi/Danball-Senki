@@ -211,7 +211,20 @@ def pesan_rmd(raw):
 
 
 AMAN = False
-UJI = None          # "kemas" / "pendek": versi uji untuk mencari penyebab crash
+UJI = None          # "kemas" / "pendek" / "baris": versi uji untuk mencari penyebab crash
+
+
+def baris(pesan):
+    n, i = 1, 0
+    while i < len(pesan):
+        if pesan[i] & 0x80:
+            n += pesan[i:i + 2] == b"\x80\x80"
+            i += 2
+        elif pesan[i] == 0:
+            break
+        else:
+            i += 1
+    return n
 
 
 def susun_ulang(raw, kamus, hitung):
@@ -233,6 +246,8 @@ def susun_ulang(raw, kamus, hitung):
         return bytes(raw) if calon else None
     if UJI == "pendek":         # tiap pesan tidak boleh lebih panjang dari aslinya
         calon = {o: e for o, e in calon.items() if len(e) <= len(isi[o])}
+    if UJI == "baris":          # jumlah baris tidak boleh lebih dari aslinya
+        calon = {o: e for o, e in calon.items() if baris(e) <= baris(isi[o])}
     if AMAN:
         # Blok teks tidak boleh membesar: pakai dulu yang paling hemat tempat,
         # sisanya dibiarkan bahasa Jepang.
@@ -433,7 +448,7 @@ def pasang(asal, hasil, kamus):
 
 def main():
     global AMAN, UJI
-    for nama in ("kemas", "pendek"):
+    for nama in ("kemas", "pendek", "baris"):
         if "--uji-" + nama in sys.argv:
             sys.argv.remove("--uji-" + nama)
             UJI = nama
