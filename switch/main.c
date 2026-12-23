@@ -1,4 +1,5 @@
 /* Program uji Switch: menjalankan kode hasil terjemahan dan mencatat ke Danball-Senki.log. */
+#include <math.h>
 #include <psprecomp/cpu.h>
 #include <psprecomp/mem.h>
 #include <psprecomp/hle.h>
@@ -115,7 +116,22 @@ static void quit_game(void) {
 }
 
 /* Tombol Switch -> bit sceCtrl. Posisi tombol sama dengan PSP: A=lingkaran (OK di game
- * Jepang), B=silang, X=segitiga, Y=kotak. Stik kiri = analog. */
+ * Jepang), B=silang, X=segitiga, Y=kotak. Stik kiri = analog. Stik kanan kiri/kanan =
+ * tombol arah kiri/kanan (ganti target / geser kamera di battle), tekan stik kanan =
+ * SELECT (ganti sudut kamera). PSP tidak punya stik kanan, jadi hanya bisa lewat tombol. */
+
+/* Stik Switch bergerak dalam lingkaran: serong penuh cuma ~70% di tiap sumbu, sedangkan
+ * analog PSP bisa mencapai sudutnya. Arah dipertahankan, lingkaran direntangkan jadi
+ * kotak; nilai di luar jangkauan dipotong supaya tidak berbalik arah. */
+static void map_stick(int32_t sx, int32_t sy, uint8_t *ax, uint8_t *ay) {
+    const float x = (float)sx / 32767.0f, y = -(float)sy / 32767.0f;    /* PSP: bawah = + */
+    const float r = sqrtf(x * x + y * y), m = fmaxf(fabsf(x), fabsf(y));
+    *ax = *ay = 128;
+    if (r < 0.12f) return;                                             /* zona mati */
+    const float k = fminf(r * 1.05f, 1.0f) / m;
+    *ax = (uint8_t)lrintf(128.0f + fmaxf(-1.0f, fminf(1.0f, x * k)) * 127.0f);
+    *ay = (uint8_t)lrintf(128.0f + fmaxf(-1.0f, fminf(1.0f, y * k)) * 127.0f);
+}
 static void feed_pad(void) {
     static const struct { u64 nx; uint32_t psp; } map[] = {
         { HidNpadButton_Minus, 0x0001 }, { HidNpadButton_Plus,  0x0008 },
@@ -129,8 +145,15 @@ static void feed_pad(void) {
     uint32_t bits = 0;
     for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
         if (held & map[i].nx) bits |= map[i].psp;
+    const HidAnalogStickState cam = padGetStickPos(&g_pad, 1);
+    if (cam.x < -16000) bits |= 0x0080;
+    if (cam.x >  16000) bits |= 0x0020;
+    if (held & HidNpadButton_StickR) bits |= 0x0001;
+
     const HidAnalogStickState s = padGetStickPos(&g_pad, 0);
-    psp_ctrl_set(bits, (uint8_t)((s.x + 32768) >> 8), (uint8_t)((32767 - s.y) >> 8));
+    uint8_t ax, ay;
+    map_stick(s.x, s.y, &ax, &ay);
+    psp_ctrl_set(bits, ax, ay);
 }
 
 /* Satu frame: tampilkan, lalu cek tombol keluar (+ dan - bersamaan). */
