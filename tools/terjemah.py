@@ -328,6 +328,8 @@ def susun_ulang(raw, kamus, hitung, huruf=None):
 # Data Seeker Board (nama, tag, judul quest). Kotaknya hanya muat 7-10 huruf;
 # teks Inggris meluber sampai game crash, jadi berkas ini tidak diterjemahkan.
 BIARKAN = {("DA2File_psp_ins.cpk", 13010)}
+# SeekFile yang teksnya aman diterjemahkan: panduan di bawah layar lapangan.
+TEKS_SEEK = {("DA2File_psp_ins.cpk", 1107)}
 
 
 GAMBAR = {}        # sidik gambar asli -> piksel baru (dimampatkan zlib), lihat muat_gambar
@@ -419,13 +421,26 @@ def susun_mron(data, kamus, hitung):
     return bytes(out)
 
 
-def susun_seek(data, kamus, hitung):
-    """SeekFile: hanya gambarnya yang diganti.
+def susun_seek(data, kamus, hitung, teks=False):
+    """SeekFile: MRON dalam petak 2048 byte, serta gambar yang tertanam.
 
-    Teksnya (nama dan tag di Seeker Board) sengaja dibiarkan asli: kotaknya
-    hanya muat sekitar 7-10 huruf, dan teks Inggris meluber sampai game crash.
+    teks=True hanya untuk panduan lapangan (lihat TEKS_SEEK). Teks Seeker Board
+    (nama, tag) sengaja dibiarkan asli: kotaknya hanya muat sekitar 7-10 huruf
+    dan teks Inggris meluber sampai game crash.
     """
     out, ubah = bytearray(data), False
+    for p in range(2048, len(data), 2048) if teks else ():
+        if data[p:p + 4] != b"MRON":
+            continue
+        dulu = hitung[0]
+        d = susun_mron(data[p:p + 2048], kamus, hitung)
+        if d is None:
+            continue
+        if len(d.rstrip(b"\0")) > 2048:       # tidak muat di petaknya: biarkan asli
+            hitung[0] = dulu
+            continue
+        out[p:p + 2048] = d[:2048] + bytes(max(0, 2048 - len(d)))
+        ubah = True
     # Gambar (judul menu, kartu bab) tertanam langsung sebagai blok SLZ.
     p = data.find(b"SLZ\x02") if GAMBAR else -1
     while p >= 0:
@@ -530,7 +545,7 @@ def pasang(asal, hasil, kamus):
                 if (nama, i) in BIARKAN:
                     continue
                 if iso.baca(iso.base + p, 4) == b"Seek":
-                    d = susun_seek(iso.file(i), kamus, hitung)
+                    d = susun_seek(iso.file(i), kamus, hitung, (nama, i) in TEKS_SEEK)
                 elif iso.baca(iso.base + p, 4) == b"MRON":
                     d = susun_mron(iso.file(i), kamus, hitung)
                 else:

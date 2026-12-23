@@ -157,3 +157,7 @@ sekitar 26 pesan bertabel huruf lama belum diterjemahkan.
 ## Tekstur yang sebelumnya terlewat
 Header menu dan kartu bab ada di dalam SeekFile (SLZ tipe 2). Gambar lain memakai SLZ
 tipe 1/3 atau berada di chunk HSEM.
+
+## Panduan lapangan (SeekFile psp_ins 1107)
+261 pesan diterjemahkan (maks 44 huruf; asli maks 54). Uji harness dengan semua pesan
+diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asli.
