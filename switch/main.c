@@ -50,7 +50,7 @@ static void boost_off(void) { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
 static int g_want_gpu = 1, g_want_boost = 1;
 
 static void load_config(void) {
-    int scale = 2, texscale = 2;
+    int scale = 4, texscale = 2;
     FILE *f = fopen(DIR "config.ini", "r");
     if (f) {
         char line[128];
@@ -66,7 +66,7 @@ static void load_config(void) {
         fputs("# Resolusi gambar, kelipatan 480x272 PSP: 1, 2, 3 atau 4.\n"
               "# Berlaku sama di handheld dan dock.\n"
               "# Makin besar makin berat (2x = 4 kali lebih banyak piksel).\n"
-              "resolusi=2\n"
+              "resolusi=4\n"
               "# Filter tekstur supaya gambar tidak buram: 1 = mati, 2 atau 4 (lebih halus, lebih berat).\n"
               "filter_tekstur=2\n"
               "# gpu=1: digambar GPU. 0: digambar CPU (cadangan bila grafis GPU bermasalah).\n"
