@@ -97,11 +97,11 @@ static void load_cheats(void) {
         }
         fclose(f);
     } else if ((f = fopen(DIR "cheat.ini", "w")) != NULL) {
-        fputs("# Cheat battle: 1 = nyala, 0 = mati. Dibaca saat game dibuka.\n"
-              "# lp, bp: selalu penuh (pemain).\n"
+        fputs("# Cheat battle. 0 = mati. Dibaca saat game dibuka.\n"
+              "# lp, bp: jumlah yang pulih tiap detik (pemain), misalnya lp=10.\n"
               "lp=0\n"
               "bp=0\n"
-              "# tension, ammo: tidak berkurang (berlaku juga untuk musuh).\n"
+              "# tension, ammo: 1 = tidak berkurang (berlaku juga untuk musuh).\n"
               "tension=0\n"
               "ammo=0\n", f);
         fclose(f);

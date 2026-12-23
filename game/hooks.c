@@ -3,6 +3,7 @@
 #include "psprecomp/mem.h"
 
 #include <stdio.h>
+#include <time.h>
 
 /* Pemutar video pembuka/demo. Belum ada decoder PMF (H.264 + ATRAC3+), dan
  * kalau pemutar ini gagal, title mencoba lagi terus-menerus. Jadi laporkan
@@ -25,3 +26,31 @@ void (*psp_hook_movie_play)(void) = movie_skip;
 /* Saklar cheat (cheat.ini). Dipakai baris yang disisipkan switch/cheat_patches.cmake
  * ke salinan hasil terjemahan overlay battle. */
 int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;
+
+static uint64_t now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+/* Tambah `rate` ke nilai di `cur` tiap satu detik, tidak melebihi nilai di `max`.
+ * Dipanggil dari kode HUD battle tiap kali digambar. Jeda panjang (battle baru,
+ * dialog) memulai hitungan dari awal. Yang sudah habis (<= 0) tidak dihidupkan lagi. */
+void dsw_regen(uint32_t cur, uint32_t max, int rate) {
+    static struct { uint32_t addr; uint64_t tick, seen; } slot[8];
+    static unsigned next;
+    const uint64_t now = now_ms();
+    unsigned i = 0;
+    while (i < 8 && slot[i].addr != cur) i++;
+    if (i == 8 || now - slot[i].seen > 500) {
+        if (i == 8) i = next++ % 8;
+        slot[i].addr = cur;
+        slot[i].tick = slot[i].seen = now;
+        return;
+    }
+    slot[i].seen = now;
+    if (now - slot[i].tick < 1000) return;
+    slot[i].tick += 1000;
+    const float v = psp_read_f32(cur), m = psp_read_f32(max);
+    if (v > 0.0f && v < m) psp_write_f32(cur, v + (float)rate < m ? v + (float)rate : m);
+}
