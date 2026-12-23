@@ -94,24 +94,24 @@ static void load_cheats(void) {
         char line[128];
         int v;
         while (fgets(line, sizeof line, f)) {
-            if (sscanf(line, " lp = %d", &v) == 1) dsw_cheat_lp = v;
-            if (sscanf(line, " bp = %d", &v) == 1) dsw_cheat_bp = v;
+            if (sscanf(line, " regen_health = %d", &v) == 1) dsw_cheat_lp = v;
+            if (sscanf(line, " regen_battery = %d", &v) == 1) dsw_cheat_bp = v;
             char word[8];
-            if (sscanf(line, " tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
-            if (sscanf(line, " ammo = %7s", word) == 1) dsw_cheat_ammo = is_true(word);
+            if (sscanf(line, " unlimited_tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
+            if (sscanf(line, " unlimited_ammo = %7s", word) == 1) dsw_cheat_ammo = is_true(word);
         }
         fclose(f);
     } else if ((f = fopen(DIR "cheat.ini", "w")) != NULL) {
         fputs("# Cheat battle. Dibaca saat game dibuka.\n"
-              "# lp, bp: jumlah yang pulih tiap detik (pemain), misalnya lp=10. 0 = mati.\n"
-              "lp=0\n"
-              "bp=0\n"
-              "# tension, ammo: true = tidak berkurang (berlaku juga untuk musuh), false = mati.\n"
-              "tension=false\n"
-              "ammo=false\n", f);
+              "# regen_health, regen_battery: jumlah yang pulih tiap detik (pemain), misalnya regen_health=10. 0 = mati.\n"
+              "regen_health=0\n"
+              "regen_battery=0\n"
+              "# unlimited_tension, unlimited_ammo: true = tidak berkurang (berlaku juga untuk musuh), false = mati.\n"
+              "unlimited_tension=false\n"
+              "unlimited_ammo=false\n", f);
         fclose(f);
     }
-    fprintf(stderr, "cheat: lp %d, bp %d, tension %s, ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
+    fprintf(stderr, "cheat: regen_health %d, regen_battery %d, unlimited_tension %s, unlimited_ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
             dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false");
 }
 
