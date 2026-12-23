@@ -706,6 +706,67 @@ static int target_texture(const uint32_t *r, int *dx, int *dy, int w, int h) {
     return -1;
 }
 
+/* Hasil filter disimpan menurut isi piksel: tekstur yang dimuat ulang (pindah adegan,
+ * buka menu, palet berputar) tidak dihitung lagi. */
+#define CACHE_SLOTS 512
+#define CACHE_BYTES (32u << 20)
+static struct { uint64_t hash; uint32_t *px; uint32_t bytes, shape; uint64_t used; } g_cache[CACHE_SLOTS];
+static size_t g_cache_bytes;
+static uint64_t g_cache_clock;
+static unsigned g_cache_hits;
+
+unsigned psp_vk_filter_hits(void) {
+    const unsigned n = g_cache_hits;
+    g_cache_hits = 0;
+    return n;
+}
+
+static uint64_t texture_hash(const uint32_t *px, size_t n) {
+    uint64_t h = 0x9E3779B97F4A7C15ull ^ n;
+    for (size_t i = 0; i < n; i++) h = (h ^ px[i]) * 0x100000001B3ull;
+    return h;
+}
+
+static const uint32_t *cache_find(uint64_t hash, uint32_t shape) {
+    for (int i = 0; i < CACHE_SLOTS; i++)
+        if (g_cache[i].px && g_cache[i].hash == hash && g_cache[i].shape == shape) {
+            g_cache[i].used = ++g_cache_clock;
+            return g_cache[i].px;
+        }
+    return NULL;
+}
+
+static void cache_drop(int i) {
+    g_cache_bytes -= g_cache[i].bytes;
+    free(g_cache[i].px);
+    g_cache[i].px = NULL;
+}
+
+/* Simpan salinan; yang paling lama tidak dipakai dibuang bila penuh. */
+static void cache_keep(uint64_t hash, uint32_t shape, const uint32_t *px, size_t bytes) {
+    if (bytes > CACHE_BYTES / 4) return;
+    for (;;) {
+        int empty = -1, old = -1;
+        for (int i = 0; i < CACHE_SLOTS; i++) {
+            if (!g_cache[i].px) empty = i;
+            else if (old < 0 || g_cache[i].used < g_cache[old].used) old = i;
+        }
+        if (empty < 0 || g_cache_bytes + bytes > CACHE_BYTES) {
+            if (old < 0) return;
+            cache_drop(old);
+            continue;
+        }
+        if (!(g_cache[empty].px = malloc(bytes))) return;
+        memcpy(g_cache[empty].px, px, bytes);
+        g_cache[empty].hash = hash;
+        g_cache[empty].shape = shape;
+        g_cache[empty].bytes = (uint32_t)bytes;
+        g_cache[empty].used = ++g_cache_clock;
+        g_cache_bytes += bytes;
+        return;
+    }
+}
+
 /* Perbesar tekstur ke s kali lalu unggah. Bila filter tidak kebagian jatah, pikselnya
  * hanya digandakan (murah) dan gen dibiarkan, supaya difilter di frame berikutnya. */
 static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
@@ -723,6 +784,16 @@ static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
     }
     const int px_count = ti->w * ti->h;
     const int animated = gt->churn >= 3;
+    const uint64_t hash = texture_hash(ti->px, (size_t)px_count);
+    const uint32_t shape = (uint32_t)ti->w | (uint32_t)ti->h << 12 | (uint32_t)s << 24;
+    const uint32_t *kept = cache_find(hash, shape);
+    if (kept) {
+        g_cache_hits++;
+        upload(&gt->im, kept, 0, 0, ti->w * s, ti->h * s);
+        gt->gen = ti->gen;
+        gt->plain = 0;
+        return;
+    }
     if (!animated && (!g_filter_used || g_filter_used + px_count <= FILTER_BUDGET_PX)) {
         struct timespec a, b;
         clock_gettime(CLOCK_MONOTONIC, &a);
@@ -735,6 +806,7 @@ static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
         g_filter_ns += (unsigned long long)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
         g_filter_count++;
         g_filter_used += px_count;
+        cache_keep(hash, shape, px, (size_t)px_count * (size_t)(s * s) * 4u);
         upload(&gt->im, px, 0, 0, ti->w * s, ti->h * s);
         gt->gen = ti->gen;
         return;
@@ -1143,6 +1215,7 @@ int psp_vk_init(const psp_vk_host *host, int scale) {
 int psp_vk_pipelines(void) { return g.npipes; }
 
 void psp_vk_shutdown(void) {
+    for (int i = 0; i < CACHE_SLOTS; i++) if (g_cache[i].px) cache_drop(i);
     if (!g.ready) return;
     idle();
     g.ready = 0;

@@ -222,6 +222,7 @@ static void log_speed(void) {
         fprintf(stderr, "beban: dari %u ms, daftar gambar %u ms, tunggu GPU %u ms, tampilkan %u ms\n",
                 (unsigned)ms, psp_ge_list_ms(), vkp_gpu() ? psp_vk_wait_ms() : 0u,
                 (unsigned)(present_ns / 1000000u));
+        if (vkp_gpu()) fprintf(stderr, "beban: filter dari simpanan %u kali\n", psp_vk_filter_hits());
         present_ns = 0;
         since = now;
         frames = fresh = gap_ms = 0;
