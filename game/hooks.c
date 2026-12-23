@@ -21,3 +21,7 @@ static void movie_skip(void) {
 }
 
 void (*psp_hook_movie_play)(void) = movie_skip;
+
+/* Saklar cheat (cheat.ini). Dipakai baris yang disisipkan switch/cheat_patches.cmake
+ * ke salinan hasil terjemahan overlay battle. */
+int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;

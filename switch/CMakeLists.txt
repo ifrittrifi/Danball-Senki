@@ -9,6 +9,8 @@ set(P ${ROOT}/third_party/psprecomp)
 file(GLOB GENERATED ${ROOT}/generated/*.c ${ROOT}/generated/ovl/*.c)
 include(${CMAKE_CURRENT_LIST_DIR}/apply_hooks.cmake)
 apply_hooks(GENERATED ${ROOT}/tools/hooks.txt ${CMAKE_CURRENT_BINARY_DIR}/hooked)
+include(${CMAKE_CURRENT_LIST_DIR}/cheat_patches.cmake)
+apply_cheats(GENERATED ${CMAKE_CURRENT_BINARY_DIR}/hooked)
 
 add_executable(Danball-Senki
     main.c vk_present.c audio.c ${ROOT}/game/rpool.c ${ROOT}/game/hooks.c

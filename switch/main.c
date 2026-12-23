@@ -81,6 +81,35 @@ static void load_config(void) {
     fprintf(stderr, "config: resolusi %d, gpu %d\n", psp_render_scale(), g_want_gpu);
 }
 
+extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;
+
+/* cheat.ini di folder game; dibuat (semua mati) bila belum ada. */
+static void load_cheats(void) {
+    FILE *f = fopen(DIR "cheat.ini", "r");
+    if (f) {
+        char line[128];
+        int v;
+        while (fgets(line, sizeof line, f)) {
+            if (sscanf(line, " lp = %d", &v) == 1) dsw_cheat_lp = v;
+            if (sscanf(line, " bp = %d", &v) == 1) dsw_cheat_bp = v;
+            if (sscanf(line, " tension = %d", &v) == 1) dsw_cheat_tension = v;
+            if (sscanf(line, " ammo = %d", &v) == 1) dsw_cheat_ammo = v;
+        }
+        fclose(f);
+    } else if ((f = fopen(DIR "cheat.ini", "w")) != NULL) {
+        fputs("# Cheat battle: 1 = nyala, 0 = mati. Dibaca saat game dibuka.\n"
+              "# lp, bp: selalu penuh (pemain).\n"
+              "lp=0\n"
+              "bp=0\n"
+              "# tension, ammo: tidak berkurang (berlaku juga untuk musuh).\n"
+              "tension=0\n"
+              "ammo=0\n", f);
+        fclose(f);
+    }
+    fprintf(stderr, "cheat: lp %d, bp %d, tension %d, ammo %d\n",
+            dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo);
+}
+
 /* Boost CPU menurunkan clock GPU ke minimum: hanya untuk mode CPU. */
 static void apply_boost(void) {
     if (vkp_gpu()) return;
@@ -262,6 +291,7 @@ int main(void) {
         psp_cpu.r[29] = 0x09FFF000;
         psp_cpu.r[31] = 0;
         load_config();
+        load_cheats();
         consoleExit(NULL);            /* jendela dipakai Vulkan */
         if (vkp_init(g_want_gpu) != 0) {
             vkp_shutdown();
