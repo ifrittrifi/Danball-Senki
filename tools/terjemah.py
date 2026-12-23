@@ -211,6 +211,7 @@ def pesan_rmd(raw):
 
 
 AMAN = False
+UJI = None          # "kemas" / "pendek": versi uji untuk mencari penyebab crash
 
 
 def susun_ulang(raw, kamus, hitung):
@@ -227,6 +228,11 @@ def susun_ulang(raw, kamus, hitung):
             en = None
         if en is not None:
             calon[o] = enc(en)
+    if UJI == "kemas":          # teks tetap asli, hanya dikompres ulang
+        hitung[0] += len(calon)
+        return bytes(raw) if calon else None
+    if UJI == "pendek":         # tiap pesan tidak boleh lebih panjang dari aslinya
+        calon = {o: e for o, e in calon.items() if len(e) <= len(isi[o])}
     if AMAN:
         # Blok teks tidak boleh membesar: pakai dulu yang paling hemat tempat,
         # sisanya dibiarkan bahasa Jepang.
@@ -426,7 +432,11 @@ def pasang(asal, hasil, kamus):
 
 
 def main():
-    global AMAN
+    global AMAN, UJI
+    for nama in ("kemas", "pendek"):
+        if "--uji-" + nama in sys.argv:
+            sys.argv.remove("--uji-" + nama)
+            UJI = nama
     if "--aman" in sys.argv:
         sys.argv.remove("--aman")
         AMAN = True
