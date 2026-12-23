@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Pasang terjemahan Inggris ke ISO Danball Senki W (NPJH50618) milikmu.
 
-    python3 terjemah.py "asli.iso" "Danball-Senki.iso" [inggris.tsv]
+    python3 terjemah.py [--aman] "asli.iso" "Danball-Senki.iso" [inggris.tsv]
+
+--aman: blok teks tidak boleh membesar di memori (sebagian kalimat tetap Jepang).
 
 inggris.tsv (bawaan: di samping skrip ini) berisi `kunci<TAB>teks Inggris`; kunci adalah
 sidik teks Jepang aslinya, jadi berkas itu tidak memuat teks game.
@@ -208,20 +210,36 @@ def pesan_rmd(raw):
     return ent, isi
 
 
+AMAN = False
+
+
 def susun_ulang(raw, kamus, hitung):
     """Ganti pesan yang ada di kamus. Bagian teks diperbesar bila perlu."""
     tbl, txt, gly = struct.unpack_from("<3I", raw, 0x30)
     if not tbl < txt <= gly <= len(raw) - 16:
         return None
     ent, isi = pesan_rmd(raw)
-    baru, ganti = {}, 0
+    calon = {}
     for o, m in isi.items():
         try:
             en = kamus.get(kunci(m))
         except IndexError:
             en = None
-        baru[o] = enc(en) if en is not None else m
-        ganti += en is not None
+        if en is not None:
+            calon[o] = enc(en)
+    if AMAN:
+        # Blok teks tidak boleh membesar: pakai dulu yang paling hemat tempat,
+        # sisanya dibiarkan bahasa Jepang.
+        pakai = sum(map(len, isi.values()))
+        muat = {}
+        for o in sorted(calon, key=lambda o: len(calon[o]) - len(isi[o])):
+            beda = len(calon[o]) - len(isi[o])
+            if beda <= 0 or pakai + beda <= gly - txt:
+                muat[o] = calon[o]
+                pakai += beda
+        calon = muat
+    baru = {o: calon.get(o, m) for o, m in isi.items()}
+    ganti = len(calon)
     if not ganti:
         return None
     hitung[0] += ganti
@@ -408,6 +426,10 @@ def pasang(asal, hasil, kamus):
 
 
 def main():
+    global AMAN
+    if "--aman" in sys.argv:
+        sys.argv.remove("--aman")
+        AMAN = True
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     asal, hasil = sys.argv[1], sys.argv[2]
