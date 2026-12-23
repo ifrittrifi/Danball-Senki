@@ -50,7 +50,8 @@ endfunction()
 # Perintah C tidak boleh memakai ";" (pemisah daftar di CMake): satu pernyataan per baris.
 function(apply_cheats list_var out_dir)
     set(s ${${list_var}})
-    fix_text_capacity(s)
+    # DIMATIKAN: membuat game macet saat Battle Start (lihat tools/CATATAN_BUG.md).
+    # fix_text_capacity(s)
     # HUD pemain, regen per detik. LP: sekarang +12, maksimum +8. BP: sekarang +396, maksimum +400.
     cheat_patch(s ${out_dir} 08D568C8 dsw_cheat_lp "dsw_regen(r_a1 + 12, r_a1 + 8, dsw_cheat_lp)")
     cheat_patch(s ${out_dir} 08D5692C dsw_cheat_bp "dsw_regen(r_s5 + 396, r_s5 + 400, dsw_cheat_bp)")

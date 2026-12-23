@@ -5,7 +5,9 @@ Status: **selesai** (ada bukti), **selesai, belum diuji di perangkat**, atau **t
 ## Terjemahan Inggris
 
 ### Crash "Bad Execution Address" saat buka/keluar submenu Customize
-- Status: selesai di harness PC; belum diuji di PPSSPP/Switch.
+- Status: TERBUKA. Perbaikan di bawah mengatasi crash menu, tetapi penyisiran New Game
+  menemukan game macet saat Battle Start walau memakai ISO asli. Dimatikan di build
+  Switch; jangan pakai cheat atau --eboot sebelum diperbaiki.
 - Penyebab: tiap kotak teks dibuat (fungsi `08939744`, parameter `a1`) berkapasitas
   5 atau 80 huruf, pas untuk teks Jepang. Teks Inggris lebih panjang meluber dari
   buffer vertex (64 byte per huruf) dan menimpa objek heap sebelahnya; panggilan
@@ -105,3 +107,13 @@ warna/part custom, menukar anggota party, sebagian item maintenance, quest Seeke
 - Pesan Seeker board dan panduan bawah layar lapangan (kalimatnya tidak ada di
   kamus; sumbernya belum dipastikan).
 - Layar bantuan SELECT, judul layar, petunjuk tombol (tampaknya gambar).
+
+## Penyisiran judul dan New Game (harness PC)
+
+- Battle tutorial: ISO asli + perbaikan kapasitas macet saat Battle Start; ISO asli tanpa
+  perbaikan lolos. Dugaan (belum terbukti): memori habis karena tiap kotak membesar.
+- Heap rusak di cutscene: subtitle terjemahan 64 karakter meluber dari kotak berkapasitas
+  255 quad x 5 lapis (muat 51 karakter). Perbaikan kapasitas tidak menolong; kalimat
+  subtitle cutscene harus dipersingkat.
+- Teks: tanda ® tampil sebagai "?", nama "Senshiman/Sensiman" tidak seragam, beberapa
+  pemenggalan baris jelek.
