@@ -4,4 +4,8 @@
 /* Aman dipanggil berulang (yang sudah dimiliki tidak ditambah lagi).
  * Mengembalikan jumlah yang baru ditambahkan, 0 bila data game belum siap. */
 int dsw_unlock_parts(void);
+/* 25 partner mempelajari semua jurus spesial (必殺ファンクション). Mengembalikan jumlah karakter yang berubah. */
+int dsw_unlock_skills(void);
+/* 25 karakter partner masuk daftar party beserta LBX-nya. */
+int dsw_unlock_partners(void);
 #endif

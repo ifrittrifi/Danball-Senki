@@ -5,7 +5,11 @@
  *               master 44 byte: *(0x08C38CD8), jumlah *(0x08C38CDC);
  *               u16 id (digit terakhir = jenis), u16 id dasar, +8 u16 nama.
  *   part inti : state+478,  {jumlah, penanda} x *(0x08C38CFC)
- *   senjata   : state+1278, {jumlah, penanda} x *(0x08C38CEC) */
+ *   senjata   : state+1278, {jumlah, penanda} x *(0x08C38CEC)
+ *   jurus     : medan bit di +236 rekaman karakter
+ *   karakter  : 43 rekaman 260 byte mulai state+4516; +234 bit 2 = di daftar party,
+ *               +235 = nomor LBX-nya. 0..24 adalah partner.
+ *   LBX       : 81 rekaman 200 byte mulai state+0x10F5C; +1 bit 5 = dimiliki. */
 #include <stdint.h>
 #include <string.h>
 #include "psprecomp/mem.h"
@@ -22,6 +26,50 @@ static int give_counts(uint32_t at, uint32_t n, uint32_t max) {
         if (psp_read8(at + 2 * i + 1) & 1) continue;
         if (!psp_read8(at + 2 * i)) psp_write8(at + 2 * i, 1);
         psp_write8(at + 2 * i + 1, psp_read8(at + 2 * i + 1) | 1);
+        added++;
+    }
+    return added;
+}
+
+/* Jurus yang sudah dipelajari tiap karakter = medan bit di +236 rekamannya (diatur
+ * game di 0882FE08). Topengnya: semua jurus yang dimiliki tokoh utama di save lengkap. */
+int dsw_unlock_skills(void) {
+    static const uint8_t all[18] = {
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0xFE, 0xFF, 0xFF, 0xFB,
+        0xFF, 0xFF, 0xFE, 0xFF, 0xBF, 0xFF, 0x9F, 0xFF, 0x07};
+    const uint32_t state = psp_read32(0x08C38DE8u);
+    if (!ram_ptr(state) || !ram_ptr(psp_read32(0x08C38CD8u))) return 0;
+    if (!(psp_read8(state + 4516 + 234) & 4)) return 0;
+    int added = 0;
+    for (uint32_t i = 0; i < 25; i++) {
+        const uint32_t mask = state + 4516 + 260 * i + 236;
+        int changed = 0;
+        for (uint32_t j = 0; j < sizeof all; j++) {
+            const uint8_t have = psp_read8(mask + j);
+            if ((have & all[j]) == all[j]) continue;
+            psp_write8(mask + j, have | all[j]);
+            changed = 1;
+        }
+        added += changed;
+    }
+    return added;
+}
+
+int dsw_unlock_partners(void) {
+    const uint32_t state = psp_read32(0x08C38DE8u);
+    if (!ram_ptr(state) || !ram_ptr(psp_read32(0x08C38CD8u))) return 0;
+    /* Tunggu sampai data pemain terisi: tokoh utama sudah ada di daftar party. */
+    if (!(psp_read8(state + 4516 + 234) & 4)) return 0;
+    int added = 0;
+    for (uint32_t i = 1; i < 25; i++) {
+        const uint32_t chara = state + 4516 + 260 * i;
+        const uint8_t flags = psp_read8(chara + 234);
+        if (flags & 4) continue;
+        const uint32_t lbx = psp_read8(chara + 235);
+        if (lbx >= 81) continue;
+        const uint32_t at = state + 0x10F5Cu + 200 * lbx + 1;
+        psp_write8(at, psp_read8(at) | 0x20);
+        psp_write8(chara + 234, flags | 4);
         added++;
     }
     return added;

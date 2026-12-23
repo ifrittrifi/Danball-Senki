@@ -111,12 +111,14 @@ static void apply_money(void) {
 
 /* unlock_all_parts: diperiksa sekitar sekali sedetik, agar berlaku juga setelah
  * memuat save. Hasilnya ikut tersimpan bila game disimpan. */
-static int cheat_unlock;
+static int cheat_unlock, cheat_skills, cheat_partners;
 static void apply_unlock(void) {
     static unsigned tick;
-    if (!cheat_unlock || ++tick % 60) return;
-    const int added = dsw_unlock_parts();
-    if (added) fprintf(stderr, "cheat: unlock_all_parts menambah %d\n", added);
+    if (++tick % 60) return;
+    int n;
+    if (cheat_unlock && (n = dsw_unlock_parts())) fprintf(stderr, "cheat: unlock_all_parts menambah %d\n", n);
+    if (cheat_skills && (n = dsw_unlock_skills())) fprintf(stderr, "cheat: unlock_all_skills menambah %d\n", n);
+    if (cheat_partners && (n = dsw_unlock_partners())) fprintf(stderr, "cheat: unlock_all_partners menambah %d\n", n);
 }
 
 /* cheat.ini di folder game; dibuat (semua mati) bila belum ada. */
@@ -131,6 +133,8 @@ static void load_cheats(void) {
             char word[8];
             if (sscanf(line, " money = %d", &v) == 1) cheat_money = v;
             if (sscanf(line, " unlock_all_parts = %7s", word) == 1) cheat_unlock = is_true(word);
+            if (sscanf(line, " unlock_all_skills = %7s", word) == 1) cheat_skills = is_true(word);
+            if (sscanf(line, " unlock_all_partners = %7s", word) == 1) cheat_partners = is_true(word);
             if (sscanf(line, " unlimited_tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
             if (sscanf(line, " unlimited_ammo = %7s", word) == 1) dsw_cheat_ammo = is_true(word);
         }
@@ -141,6 +145,9 @@ static void load_cheats(void) {
               "money=0\n"
               "# unlock_all_parts: true = semua part LBX, senjata, dan part inti diberikan (ikut tersimpan).\n"
               "unlock_all_parts=false\n"
+              "# unlock_all_skills: semua partner menguasai semua jurus. unlock_all_partners: 25 partner beserta LBX-nya.\n"
+              "unlock_all_skills=false\n"
+              "unlock_all_partners=false\n"
               "# regen_health, regen_battery: jumlah yang pulih tiap detik (pemain), misalnya regen_health=10. 0 = mati.\n"
               "regen_health=0\n"
               "regen_battery=0\n"
@@ -149,7 +156,8 @@ static void load_cheats(void) {
               "unlimited_ammo=false\n", f);
         fclose(f);
     }
-    fprintf(stderr, "cheat: money %d, unlock_all_parts %s\n", cheat_money, cheat_unlock ? "true" : "false");
+    fprintf(stderr, "cheat: money %d, unlock_all_parts %s, unlock_all_skills %s, unlock_all_partners %s\n", cheat_money,
+            cheat_unlock ? "true" : "false", cheat_skills ? "true" : "false", cheat_partners ? "true" : "false");
     fprintf(stderr, "cheat: regen_health %d, regen_battery %d, unlimited_tension %s, unlimited_ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
             dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false");
 }
