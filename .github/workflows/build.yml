@@ -32,13 +32,21 @@ jobs:
               dkp-pacman -S --needed --noconfirm switch-cmake switch-zlib switch-libexpat switch-pkg-config switch-ffmpeg >/dev/null
               export DEVKITPRO=/opt/devkitpro
               cmake -S /src/switch -B /out/nx -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DMESABO2_ROOT=/src/mesabo2 -DMESA_SDK=/mesa-sdk
-              cmake --build /out/nx -j"$(nproc)"'
+              cmake --build /out/nx -j"$(nproc)"
+              # Daftar alamat fungsi, untuk membaca laporan crash Atmosphere dari build ini.
+              $DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm -n /out/nx/Danball-Senki.elf > /out/nx/simbol.txt || true'
       - uses: actions/upload-artifact@v4
         with:
           name: Danball-Senki-nro
           path: ${{ runner.temp }}/out/nx/Danball-Senki.nro
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Danball-Senki-simbol
+          path: ${{ runner.temp }}/out/nx/simbol.txt
+          if-no-files-found: warn
+          retention-days: 30
 
   tes:
     name: Recompiler + tes (Linux)
