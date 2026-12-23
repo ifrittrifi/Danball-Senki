@@ -24,9 +24,33 @@ function(cheat_patch list_var out_dir addr flag code)
     message(FATAL_ERROR "cheat ${flag}: instruksi ${addr} tidak ada di generated/ovl")
 endfunction()
 
+# Perbaikan tetap: kotak teks game berkapasitas pas untuk teks Jepang (5 atau 80 huruf).
+# Teks Inggris yang lebih panjang meluber dari buffer lalu crash, jadi tiap kapasitas
+# ditambah (| 0x80) di konstruktor dasarnya, fungsi 08939744.
+function(fix_text_capacity list_var)
+    set(sources ${${list_var}})
+    set(anchor "/* 0893976C  ")
+    foreach(src ${sources})
+        file(READ ${src} text)
+        string(FIND "${text}" "${anchor}" at)
+        if(at EQUAL -1)
+            continue()
+        endif()
+        string(REPLACE "${anchor}" "r_s1 |= 0x80u;\n    ${anchor}" text "${text}")
+        get_filename_component(base ${src} NAME)
+        file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/textfix/${base} "${text}")
+        list(REMOVE_ITEM sources ${src})
+        list(APPEND sources ${CMAKE_CURRENT_BINARY_DIR}/textfix/${base})
+        set(${list_var} ${sources} PARENT_SCOPE)
+        return()
+    endforeach()
+    message(FATAL_ERROR "perbaikan teks: instruksi 0893976C tidak ditemukan")
+endfunction()
+
 # Perintah C tidak boleh memakai ";" (pemisah daftar di CMake): satu pernyataan per baris.
 function(apply_cheats list_var out_dir)
     set(s ${${list_var}})
+    fix_text_capacity(s)
     # HUD pemain, regen per detik. LP: sekarang +12, maksimum +8. BP: sekarang +396, maksimum +400.
     cheat_patch(s ${out_dir} 08D568C8 dsw_cheat_lp "dsw_regen(r_a1 + 12, r_a1 + 8, dsw_cheat_lp)")
     cheat_patch(s ${out_dir} 08D5692C dsw_cheat_bp "dsw_regen(r_s5 + 396, r_s5 + 400, dsw_cheat_bp)")

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Pasang terjemahan Inggris ke ISO Danball Senki W (NPJH50618) milikmu.
 
-    python3 terjemah.py [--aman] "asli.iso" "Danball-Senki.iso" [inggris.tsv]
+    python3 terjemah.py [--eboot EBOOT.elf] "asli.iso" "Danball-Senki.iso" [inggris.tsv]
+
+--eboot: EBOOT terdekripsi; dipasang ke ISO dengan perbaikan crash kotak teks.
 
 --aman: blok teks tidak boleh membesar di memori (sebagian kalimat tetap Jepang).
 
@@ -446,8 +448,56 @@ def pasang(asal, hasil, kamus):
           % (hitung[0], sum(len(b) for _, b, _ in kerja), hasil))
 
 
+def pasang_eboot(iso, elf_path):
+    """Pasang EBOOT terdekripsi (ELF) berisi perbaikan kapasitas teks ke dalam ISO."""
+    elf = bytearray(open(elf_path, "rb").read())
+    if elf[:4] != b"\x7fELF":
+        raise SystemExit("--eboot harus EBOOT yang sudah didekripsi (diawali ELF)")
+    phoff = struct.unpack_from("<I", elf, 28)[0]
+    off, vaddr = struct.unpack_from("<II", elf, phoff + 4)
+    at = off + 0x08939768 - vaddr
+    lama = struct.unpack_from("<I", elf, at)[0]
+    if lama not in (0x30B100FF, 0x34B10080):
+        raise SystemExit("EBOOT ini bukan versi 1.02 yang dikenal; tidak diubah")
+    struct.pack_into("<I", elf, at, 0x34B10080)        # ori $s1, $a1, 0x80
+    with open(iso, "r+b") as f:
+        def baca(pos, n):
+            f.seek(pos)
+            return f.read(n)
+
+        rec_pos = 16 * 2048 + 156
+        rec = baca(rec_pos, 34)
+        for nama in (b"PSP_GAME", b"SYSDIR", b"EBOOT.BIN"):
+            ext, size = struct.unpack_from("<I", rec, 2)[0], struct.unpack_from("<I", rec, 10)[0]
+            d, i = baca(ext * 2048, size), 0
+            while i < len(d):
+                n = d[i]
+                if not n:
+                    i = (i // 2048 + 1) * 2048
+                    continue
+                if d[i + 33:i + 33 + d[i + 32]].split(b";")[0] == nama:
+                    rec_pos, rec = ext * 2048 + i, d[i:i + n]
+                    break
+                i += n
+            else:
+                raise SystemExit("%s tidak ada di ISO" % nama.decode())
+        ext, size = struct.unpack_from("<I", rec, 2)[0], struct.unpack_from("<I", rec, 10)[0]
+        if len(elf) > (size + 2047) // 2048 * 2048:
+            raise SystemExit("EBOOT pengganti lebih besar dari aslinya")
+        f.seek(ext * 2048)
+        f.write(elf)
+        f.seek(rec_pos + 10)
+        f.write(struct.pack("<I", len(elf)) + struct.pack(">I", len(elf)))
+    print("EBOOT dengan perbaikan teks dipasang")
+
+
 def main():
     global AMAN, UJI
+    eboot = None
+    if "--eboot" in sys.argv:
+        i = sys.argv.index("--eboot")
+        eboot = sys.argv[i + 1]
+        del sys.argv[i:i + 2]
     for nama in ("kemas", "pendek", "baris"):
         if "--uji-" + nama in sys.argv:
             sys.argv.remove("--uji-" + nama)
@@ -464,6 +514,10 @@ def main():
     with open(tsv, encoding="utf-8") as f:
         kamus = dict(l.rstrip("\n").split("\t", 1) for l in f if "\t" in l)
     pasang(asal, hasil, kamus)
+    if eboot:
+        pasang_eboot(hasil, eboot)
+    else:
+        print("PERHATIAN: tanpa --eboot, pakai cheat perbaikan teks atau game bisa crash")
 
 
 if __name__ == "__main__":
