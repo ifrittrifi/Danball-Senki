@@ -177,6 +177,29 @@ void vkp_present(int stopped) {
     mesabo2_end_frame(&ctx, &f);
 }
 
+/* Satu frame video 480x272, direntangkan ke seluruh layar. */
+void vkp_video(const uint32_t *rgba) {
+    MesaBo2Frame f;
+    if (mesabo2_begin_frame(&ctx, &f) != 0) return;
+    mesabo2_transition(&ctx, &f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const int s = (int)f.frame_slot;
+    memcpy(slot[s].mapped, rgba, 480 * 272 * 4);
+    image_layout(f.cmd, slot[s].image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy c = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                            .imageExtent = { 480, 272, 1 } };
+    p_vkCmdCopyBufferToImage(f.cmd, slot[s].buffer, slot[s].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    image_layout(f.cmd, slot[s].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    VkImageBlit blit = {
+        .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { 480, 272, 1 } },
+        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+        .dstOffsets = { { 0, 0, 0 }, { (int32_t)ctx.extent.width, (int32_t)ctx.extent.height, 1 } } };
+    p_vkCmdBlitImage(f.cmd, slot[s].image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, f.image,
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+    mesabo2_end_frame(&ctx, &f);
+}
+
 void vkp_shutdown(void) {
     if (!ctx.device) return;
     if (p_vkDeviceWaitIdle) p_vkDeviceWaitIdle(ctx.device);

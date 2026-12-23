@@ -8,7 +8,8 @@
 
 #include "psprecomp/hle.h"
 
-#define CHANNELS 9
+#define CHANNELS 10               /* 0-8 milik PSP, 9 untuk pemutar video */
+#define VIDEO_CH 9
 #define RING     16384            /* frame per channel, pangkat dua */
 #define FRAMES   1024
 #define BUFFERS  3
@@ -54,6 +55,23 @@ static void sink(int ch, const int16_t *pcm, int frames, int voll, int volr) {
         c->phase -= 0x10000;
         c->prev[0] = cur[0]; c->prev[1] = cur[1];
     }
+    mutexUnlock(&g_lock);
+}
+
+void audio_video_write(const int16_t *pcm, int frames) { if (g_started) sink(VIDEO_CH, pcm, frames, 0x8000, 0x8000); }
+
+int audio_video_queued(void) {
+    if (!g_started) return 0;
+    mutexLock(&g_lock);
+    const int n = (int)(g_ch[VIDEO_CH].wr - g_ch[VIDEO_CH].rd);
+    mutexUnlock(&g_lock);
+    return n;
+}
+
+void audio_video_stop(void) {
+    mutexLock(&g_lock);
+    g_ch[VIDEO_CH].rd = g_ch[VIDEO_CH].wr;
+    g_ch[VIDEO_CH].primed = g_ch[VIDEO_CH].waited = 0;
     mutexUnlock(&g_lock);
 }
 

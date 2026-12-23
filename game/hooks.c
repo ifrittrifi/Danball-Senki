@@ -9,9 +9,10 @@
  * kalau pemutar ini gagal, title mencoba lagi terus-menerus. Jadi laporkan
  * "berhasil" dengan status berhenti (0x20): game menganggap videonya sudah
  * selesai dan lanjut ke layar berikutnya. */
+void (*dsw_play_movie)(void);      /* pemutar, dipasang switch/main.c */
+
 static void movie_skip(void) {
-    static int told;
-    if (!told) { told = 1; fprintf(stderr, "video: dilewati (belum ada decoder)\n"); }
+    if (dsw_play_movie) dsw_play_movie();      /* lalu status di bawah: "sudah selesai" */
     uint32_t movie = psp_cpu.r[PSP_REG_A0];
     psp_write32(movie + 1104, 0x20);
     /* Adegan cerita di lapangan menunggu frame berjalan > 0 (088B877C), lalu

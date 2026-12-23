@@ -13,6 +13,7 @@
 
 #include "vk_present.h"
 #include "audio.h"
+#include "video.h"
 #include "rpool.h"
 #include <psprecomp/overlay.h>
 #include <psprecomp/render.h>
@@ -48,7 +49,7 @@ static PadState g_pad;
  * GPU hanya menampilkan gambar jadi, penggambarannya sendiri di CPU. */
 static void boost_off(void) { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
 
-static int g_want_gpu = 1, g_want_boost = 1;
+static int g_want_gpu = 1, g_want_boost = 1, g_want_video = 1;
 
 static void load_config(void) {
     int scale = 4, texscale = 2;
@@ -61,6 +62,7 @@ static void load_config(void) {
             if (sscanf(line, " filter_tekstur = %d", &v) == 1) texscale = v;
             if (sscanf(line, " boost = %d", &v) == 1) g_want_boost = v;
             if (sscanf(line, " gpu = %d", &v) == 1) g_want_gpu = v;
+            if (sscanf(line, " video = %d", &v) == 1) g_want_video = v;
         }
         fclose(f);
     } else if ((f = fopen(DIR "config.ini", "w")) != NULL) {
@@ -72,6 +74,8 @@ static void load_config(void) {
               "filter_tekstur=2\n"
               "# gpu=1: digambar GPU. 0: digambar CPU (cadangan bila grafis GPU bermasalah).\n"
               "gpu=1\n"
+              "# video=1: cutscene diputar (A, B atau + untuk melewati). 0: semua dilewati.\n"
+              "video=1\n"
               "# boost: hanya berlaku bila gpu=0. CPU dinaikkan ke 1,78 GHz.\n"
               "boost=1\n", f);
         fclose(f);
@@ -82,6 +86,7 @@ static void load_config(void) {
     fprintf(stderr, "config: resolusi %d, gpu %d\n", psp_render_scale(), g_want_gpu);
 }
 
+extern void (*dsw_play_movie)(void);
 extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;
 
 /* "true" (huruf besar/kecil bebas) menyalakan; "1" dari berkas lama juga diterima. */
@@ -140,6 +145,45 @@ static void dump_memory(void) {
             (unsigned)psp_display_framebuffer(), (unsigned)psp_display_stride(), psp_display_format());
 }
 
+/* ---- pencatat macet ---------------------------------------------------------- */
+
+static volatile unsigned g_beat;          /* naik tiap frame */
+static volatile int g_in_present, g_in_video, g_watch_run;
+static Thread g_watch;
+
+/* Bila 5 detik tidak ada frame baru, catat di mana program berada. Dua contoh
+ * berjarak satu detik: ra yang sama = putaran tanpa henti di kode yang sama. */
+static void watchdog(void *arg) {
+    (void)arg;
+    unsigned last = 0, still = 0;
+    while (g_watch_run) {
+        svcSleepThread(1000000000ll);
+        if (g_beat != last || g_in_video || !appletMainLoop()) { last = g_beat; still = 0; continue; }
+        ++still;
+        if (still == 5 || still == 6) {
+            const uint32_t *r = psp_cpu.r;
+            fprintf(stderr, "MACET %us: %s%s, ra %08X sp %08X a0 %08X a1 %08X v0 %08X s0 %08X\n", still,
+                    g_in_present ? "saat menampilkan" : "di kode game", psp_vk_waiting ? " (menunggu GPU)" : "",
+                    r[PSP_REG_RA], r[PSP_REG_SP], r[PSP_REG_A0], r[PSP_REG_A1], r[PSP_REG_V0], r[PSP_REG_S0]);
+            if (still == 6) psp_hle_dump_recent(stderr);
+        }
+    }
+}
+
+static void watchdog_stop(void) {
+    if (!g_watch_run) return;
+    g_watch_run = 0;
+    threadWaitForExit(&g_watch);
+    threadClose(&g_watch);
+}
+
+static void watchdog_start(void) {
+    g_watch_run = 1;
+    if (R_FAILED(threadCreate(&g_watch, watchdog, NULL, NULL, 0x8000, 0x2A, -2)) || R_FAILED(threadStart(&g_watch)))
+        g_watch_run = 0;
+    else atexit(watchdog_stop);
+}
+
 /* Satu baris tiap ~5 detik: berapa frame per detik yang benar-benar tampil. */
 static void log_speed(void) {
     static u64 since;
@@ -149,10 +193,52 @@ static void log_speed(void) {
     frames++;
     const u64 ms = armTicksToNs(now - since) / 1000000u;
     if (ms >= 5000) {
-        fprintf(stderr, "perf: %.1f fps\n", frames * 1000.0 / (double)ms);
+        unsigned count = 0, filter_ms = 0;
+        if (vkp_gpu()) psp_vk_filter_stats(&count, &filter_ms);
+        fprintf(stderr, "perf: %.1f fps, filter tekstur %u kali %u ms\n", frames * 1000.0 / (double)ms, count, filter_ms);
         since = now;
         frames = 0;
     }
+}
+
+/* ---- cutscene ---------------------------------------------------------------- */
+
+static uint64_t video_usec(void) { return armTicksToNs(armGetSystemTick()) / 1000u; }
+static void video_sleep(uint64_t us) { svcSleepThread((s64)us * 1000); }
+
+#define VIDEO_SKIP (HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus)
+
+static int video_stop(void) {
+    if (!appletMainLoop()) return 1;
+    padUpdate(&g_pad);
+    return (padGetButtonsDown(&g_pad) & VIDEO_SKIP) != 0;
+}
+
+/* Dipanggil pengganti pemutar video game. Video yang dimaksud = kepala PSMF yang
+ * terakhir dibaca game dari disc; tiap pembacaan diputar paling banyak sekali.
+ * Game diam selama video berjalan, lalu jamnya dilanjutkan tanpa melompat. */
+static void play_movie(void) {
+    static unsigned done;
+    int64_t at;
+    const unsigned reads = psp_io_psmf_read(&at);
+    if (!g_want_video || reads == done) return;
+    done = reads;
+    static const video_io io = { vkp_video, audio_video_write, audio_video_queued,
+                                 video_usec, video_sleep, video_stop };
+    fprintf(stderr, "video: putar, posisi disc %lld\n", (long long)at);
+    g_in_video = 1;
+    psp_threadman_set_realtime(0);
+    padUpdate(&g_pad);
+    const int shown = video_play(DIR "Danball-Senki.iso", (long long)at, &io);
+    audio_video_stop();
+    fprintf(stderr, "video: selesai, %d frame\n", shown);
+    /* Tombol untuk melewati jangan sampai terbaca game. */
+    while (appletMainLoop() && (padGetButtons(&g_pad) & VIDEO_SKIP)) {
+        svcSleepThread(10000000);
+        padUpdate(&g_pad);
+    }
+    psp_threadman_set_realtime(1);
+    g_in_video = 0;
 }
 
 static void quit_game(void) {
@@ -209,7 +295,10 @@ static void frame(int stopped) {
     const u64 combo = HidNpadButton_L | HidNpadButton_R | HidNpadButton_Minus;
     if ((held & combo) == combo && (padGetButtonsDown(&g_pad) & combo)) dump_memory();
     feed_pad();
+    g_beat++;
+    g_in_present = 1;
     vkp_present(stopped);
+    g_in_present = 0;
     if (!stopped) log_speed();
 }
 
@@ -314,6 +403,8 @@ int main(void) {
         padInitializeDefault(&g_pad);
         psp_set_vblank_hook(on_vblank);
         rpool_start();
+        dsw_play_movie = play_movie;
+        watchdog_start();
         psp_dispatch(0x08806480);
         psp_threadman_set_realtime(1);   /* jam game = jam nyata: suara tidak putus */
         psp_threadman_run();

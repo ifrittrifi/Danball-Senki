@@ -63,13 +63,21 @@ game dimuat dari situ.
 
 ```
 resolusi=4
+filter_tekstur=2
 gpu=1
+video=1
 boost=1
 ```
 
 Angkanya kelipatan resolusi asli PSP: `1` = 480x272, `2` = 960x544, `3` = 1440x816, `4` = 1920x1088 (bawaan). Makin besar makin berat.
 
 `gpu=1` (bawaan): semua piksel digambar GPU lewat Vulkan; CPU mengurus logika game, posisi titik, dan membaca tekstur. `gpu=0` kembali ke penggambar CPU bila grafisnya bermasalah.
+
+Nilai di `config.ini` yang sudah ada tidak diubah oleh versi baru; edit sendiri atau hapus berkasnya supaya dibuat ulang.
+
+`filter_tekstur=1` mematikan filter (paling ringan). Tekstur di atas 256x256 dan yang terus berubah tidak difilter.
+
+`video=1` (bawaan): cutscene diputar, A/B/+ untuk melewati. Memakai FFmpeg (`switch-ffmpeg`, dibangun dengan GPL, jadi NRO-nya berlisensi GPL).
 
 `boost` hanya berlaku bila `gpu=0`: menaikkan CPU ke 1,78 GHz (sistem menurunkan clock GPU sebagai gantinya).
 

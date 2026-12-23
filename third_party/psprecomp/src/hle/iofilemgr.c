@@ -113,6 +113,15 @@ void psp_io_init(void) {
 
 uint64_t psp_io_bytes_read(void) { return g_bytes_read; }
 
+/* Pembacaan terakhir dari disc yang diawali "PSMF" (kepala video), untuk pemutar
+ * video di luar HLE. Nilai kembali = sudah berapa kali terjadi. */
+static unsigned g_psmf_reads;
+static int64_t g_psmf_pos;
+unsigned psp_io_psmf_read(int64_t *pos) {
+    if (pos) *pos = g_psmf_pos;
+    return g_psmf_reads;
+}
+
 /* Rewrite a PSP path into a host path. The device prefix becomes a
  * subdirectory so a disc image and a memory-stick image can coexist under one
  * root without colliding. */
@@ -394,6 +403,7 @@ static int32_t do_read(io_file *h, uint32_t dst, uint32_t size) {
     }
     if (rlog && h->disc && got) fprintf(rlog, "%llu %lld %zu\n", (unsigned long long)psp_display_vblanks(),
                                         (long long)pos, got);
+    if (h->disc && got >= 16 && !memcmp(tmp, "PSMF", 4)) { g_psmf_pos = pos; g_psmf_reads++; }
     if (h->disc) {                       /* console log: what the game loads */
         static int n;
         if (n < 400) {

@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define INSTANCE_FUNCS(X) \
     X(vkGetDeviceProcAddr) X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceProperties)
@@ -39,6 +40,23 @@ DEVICE_FUNCS(DECLARE)
 
 #define FRAMES     2
 static int g_texscale = 1;       /* pembesaran tekstur: 1, 2 atau 4 */
+
+/* Filter tekstur dihitung CPU di tengah frame, jadi dibatasi supaya tidak bikin patah-patah:
+ * tekstur besar dan yang berubah terus tidak difilter, dan per frame ada jatah piksel. */
+#define FILTER_MAX_PX    (256 * 256)
+#define FILTER_BUDGET_PX (32 * 1024)
+static unsigned long long g_filter_frame;
+static int g_filter_used;
+static unsigned g_filter_count;
+static unsigned long long g_filter_ns;
+volatile int psp_vk_waiting;      /* 1 selagi menunggu GPU (dibaca pencatat macet) */
+
+void psp_vk_filter_stats(unsigned *count, unsigned *ms) {
+    *count = g_filter_count;
+    *ms = (unsigned)(g_filter_ns / 1000000u);
+    g_filter_count = 0;
+    g_filter_ns = 0;
+}
 static uint32_t *g_up[2];
 #define VERT_BYTES (6u << 20)
 #define STAGE_BYTES (12u << 20)
@@ -62,7 +80,11 @@ typedef struct {
 
 typedef struct { int used; uint32_t off; int w, h; img depth; uint64_t tick; } depth_buf;
 
-typedef struct { img im; uint64_t gen; VkDescriptorSet sets[8]; } gpu_tex;
+typedef struct {
+    img im; uint64_t gen; VkDescriptorSet sets[8];
+    uint64_t seen, changed;       /* isi terakhir dan frame saat berubah */
+    int churn, plain;             /* seberapa sering berubah; sudah diunggah tanpa filter */
+} gpu_tex;
 
 typedef struct { uint32_t key; VkPipeline pipe; } pipe_entry;
 
@@ -151,7 +173,9 @@ static void begin(void) {
     if (g.recording) return;
     const int f = g.frame;
     if (g.fence_pending[f]) {
+        psp_vk_waiting = 1;
         vkWaitForFences_(g.dev, 1, &g.fence[f], VK_TRUE, UINT64_MAX);
+        psp_vk_waiting = 0;
         vkResetFences_(g.dev, 1, &g.fence[f]);
         g.fence_pending[f] = 0;
     }
@@ -183,7 +207,9 @@ static void submit(int wait) {
     else g.fence_pending[f] = 1;
     g.recording = 0;
     if (wait && g.fence_pending[f]) {
+        psp_vk_waiting = 1;
         vkWaitForFences_(g.dev, 1, &g.fence[f], VK_TRUE, UINT64_MAX);
+        psp_vk_waiting = 0;
         vkResetFences_(g.dev, 1, &g.fence[f]);
         g.fence_pending[f] = 0;
     }
@@ -286,7 +312,9 @@ static void drop_sets(VkDescriptorSet *sets) {
 
 static void idle(void) {
     submit(1);
+    psp_vk_waiting = 1;
     vkDeviceWaitIdle_(g.dev);
+    psp_vk_waiting = 0;
 }
 
 /* ---- guest pixels -------------------------------------------------------- */
@@ -660,6 +688,51 @@ static int target_texture(const uint32_t *r, int *dx, int *dy, int w, int h) {
     return -1;
 }
 
+/* Perbesar tekstur ke s kali lalu unggah. Bila filter tidak kebagian jatah, pikselnya
+ * hanya digandakan (murah) dan gen dibiarkan, supaya difilter di frame berikutnya. */
+static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
+    if (s == 1) {
+        upload(&gt->im, ti->px, 0, 0, ti->w, ti->h);
+        gt->gen = ti->gen;
+        return;
+    }
+    if (g_filter_frame != g.frame_no) { g_filter_frame = g.frame_no; g_filter_used = 0; }
+    if (gt->seen != ti->gen) {                    /* isi baru: hitung seberapa sering berubah */
+        gt->churn = gt->seen && g.frame_no - gt->changed < 8 ? gt->churn + 1 : 0;
+        gt->seen = ti->gen;
+        gt->changed = g.frame_no;
+        gt->plain = 0;
+    }
+    const int px_count = ti->w * ti->h;
+    const int animated = gt->churn >= 3;
+    if (!animated && (!g_filter_used || g_filter_used + px_count <= FILTER_BUDGET_PX)) {
+        struct timespec a, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        const uint32_t *px = ti->px;
+        for (int k = 1, n = 0; k < s; k *= 2, n ^= 1) {
+            tf_scale2x(px, ti->w * k, ti->h * k, g_up[n]);
+            px = g_up[n];
+        }
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        g_filter_ns += (unsigned long long)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
+        g_filter_count++;
+        g_filter_used += px_count;
+        upload(&gt->im, px, 0, 0, ti->w * s, ti->h * s);
+        gt->gen = ti->gen;
+        return;
+    }
+    if (!gt->plain) {
+        uint32_t *out = g_up[0];
+        for (int y = 0; y < ti->h * s; y++) {
+            const uint32_t *row = ti->px + (size_t)(y / s) * (size_t)ti->w;
+            for (int x = 0; x < ti->w * s; x++) *out++ = row[x / s];
+        }
+        upload(&gt->im, g_up[0], 0, 0, ti->w * s, ti->h * s);
+        gt->plain = 1;
+    }
+    if (animated) gt->gen = ti->gen;
+}
+
 static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int count) {
     if (!g.ready || count <= 0) return;
     const uint32_t *r = st->reg;
@@ -730,7 +803,8 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
                 /* Pembesaran tekstur: sampai g_texscale kali, paling besar 1024.
                  * Koordinat tekstur ternormalisasi, jadi shader tidak perlu tahu. */
                 int s = 1;
-                while (s < g_texscale && ti.w * s * 2 <= 1024 && ti.h * s * 2 <= 1024 && g_up[0]) s *= 2;
+                while (s < g_texscale && ti.w * ti.h <= FILTER_MAX_PX && ti.w * s * 2 <= 1024 &&
+                       ti.h * s * 2 <= 1024 && g_up[0]) s *= 2;
                 if (gt->im.image && (gt->im.w != ti.w * s || gt->im.h != ti.h * s)) {
                     idle();
                     drop_sets(gt->sets);
@@ -739,16 +813,9 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
                 if (!gt->im.image) {
                     if (make_image(&gt->im, ti.w * s, ti.h * s, VK_FORMAT_R8G8B8A8_UNORM, TEX_USAGE)) return;
                     gt->gen = 0;
+                    gt->seen = 0;
                 }
-                if (gt->gen != ti.gen) {
-                    const uint32_t *px = ti.px;
-                    for (int k = 1, n = 0; k < s; k *= 2, n ^= 1) {
-                        tf_scale2x(px, ti.w * k, ti.h * k, g_up[n]);
-                        px = g_up[n];
-                    }
-                    upload(&gt->im, px, 0, 0, ti.w * s, ti.h * s);
-                    gt->gen = ti.gen;
-                }
+                if (gt->gen != ti.gen) upload_texture(gt, &ti, s);
                 pc.tex[0] = 1.0f / (float)ti.w; pc.tex[1] = 1.0f / (float)ti.h;
                 set = descriptor(gt->sets, &gt->im, kind);
                 flags |= 1;

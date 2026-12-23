@@ -28,6 +28,9 @@ int  psp_vk_init(const psp_vk_host *host, int scale);
 void psp_vk_shutdown(void);
 /* Pembesaran tekstur dengan penjaga tepi: 1 (mati), 2 atau 4. */
 void psp_vk_set_texture_scale(int scale);
+/* Jumlah dan waktu filter tekstur sejak panggilan terakhir. */
+void psp_vk_filter_stats(unsigned *count, unsigned *ms);
+extern volatile int psp_vk_waiting;    /* 1 selagi menunggu GPU */
 /* Pipelines compiled so far: when it grows, the cache is worth saving. */
 int  psp_vk_pipelines(void);
 

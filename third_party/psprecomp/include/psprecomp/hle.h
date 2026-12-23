@@ -147,6 +147,7 @@ void psp_io_reset(void);
 void psp_io_set_root(const char *root);
 const char *psp_io_root(void);
 uint64_t psp_io_bytes_read(void);
+unsigned psp_io_psmf_read(int64_t *pos);
 /* PES6PORT: byte ranges of the disc image replaced on read (mods, docs/28).
  * psp_io_disc_extent: where a disc file (path from the disc root) lies in the
  * image; psp_io_disc_patch: from then on, reads of the image covering
