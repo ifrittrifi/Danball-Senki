@@ -1,0 +1,66 @@
+# Arsip bug: penyebab dan solusi
+
+Status: **selesai** (ada bukti), **selesai, belum diuji di perangkat**, atau **terbuka**.
+
+## Terjemahan Inggris
+
+### Crash "Bad Execution Address" saat buka/keluar submenu Customize
+- Status: selesai di harness PC; belum diuji di PPSSPP/Switch.
+- Penyebab: tiap kotak teks dibuat (fungsi `08939744`, parameter `a1`) berkapasitas
+  5 atau 80 huruf, pas untuk teks Jepang. Teks Inggris lebih panjang meluber dari
+  buffer vertex (64 byte per huruf) dan menimpa objek heap sebelahnya; panggilan
+  virtual berikutnya lompat ke alamat tak sah.
+- Solusi: instruksi `08939768` `andi s1,a1,0xFF` (30B100FF) menjadi
+  `ori s1,a1,0x80` (34B10080).
+  - Switch: `switch/cheat_patches.cmake` (`fix_text_capacity`).
+  - ISO: `tools/terjemah.py --eboot EBOOT.elf`.
+  - PPSSPP: cheat `_L 0x20139768 0x34B10080`.
+- Cara melacak: `break unknown_call` di gdb, lalu periksa tautan antar blok heap
+  (header 32 byte: +0 ukuran, +4 blok berikut, +8 blok sebelum, +26 tanda AA55).
+- Dugaan yang terbukti SALAH (jangan diulang): blok teks membesar; kalimat lewat
+  254 byte; jumlah baris; kompresi/pengemasan ulang; memori habis (sisa > 2,5 MB).
+  Mode `--uji-*` dan `--aman` di terjemah.py dipakai untuk uji ini.
+
+### Deskripsi baris menu terpotong
+- Selesai. Penyebab: teks satu baris diberi ganti baris saat diterjemahkan.
+  Solusi: baris digabung lagi bila sumbernya satu baris.
+
+### Teks psp.cpk tidak ikut diterjemahkan
+- Selesai. Penyebab: hanya arsip `_ins` yang dipindai. Solusi: patch dua arsip.
+
+## Port Switch
+
+### Kana dan tekstur UI hilang
+- Selesai. SIGNAL SYNC dianggap akhir daftar GE.
+
+### Menu putih tanpa tekstur
+- Selesai. Operand matriks VFPU yang mulai di tengah matriks salah alamat;
+  overlay battle diterjemahkan ulang.
+
+### Kotak gelap di belakang garis tepi karakter
+- Selesai. Tekstur yang melewati ujung VRAM: baris yang masih ada dipertahankan;
+  stencil test PSP diterapkan.
+
+### Cutscene cerita berhenti saat film dilompati
+- Selesai. Film yang dilompati kini melaporkan frame dan tanda selesai.
+
+### Suara lama berulang
+- Selesai. Suara VAG berakhir di ujung datanya; mode grain/output SAS diterapkan.
+
+### Kilatan biru sebelum video, layar merah setelah battle
+- Selesai.
+
+### Game membuat lebih dari 64 pool
+- Selesai. Batas FPL dinaikkan.
+
+### Panggilan ke alamat 0
+- Terbuka (sementara dicatat lalu dilewati, dengan dump otomatis).
+
+### Freeze (putaran tak berujung di tabel Lua, 0892AA6C)
+- Terbuka. Butuh `macet.bin` dan log.
+
+### Layar gelap sebelum gameplay
+- Terbuka. Butuh log dan lama gelap dalam detik.
+
+### Berat di resolusi 3
+- Terbuka. Butuh log baris `beban:` dengan cheat mati.
