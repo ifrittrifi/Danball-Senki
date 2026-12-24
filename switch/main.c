@@ -337,18 +337,26 @@ static void quit_game(void) {
  * tombol arah kiri/kanan (ganti target / geser kamera di battle), tekan stik kanan =
  * SELECT (ganti sudut kamera). PSP tidak punya stik kanan, jadi hanya bisa lewat tombol. */
 
-/* Keluaran analog berbentuk lingkaran: kekuatan dorongan dihitung dari jarak ke tengah,
- * jadi sama ke semua arah. Di bawah 15% diam, 80% ke atas sudah penuh. Jari-jarinya
- * dilebihkan 2% supaya pembulatan tidak membuat arah serong kurang dari penuh. */
+/* Game ini tidak memakai analog secara halus: tiap sumbu hanya dibaca sebagai diam
+ * (simpangan sampai ~72), jalan (~80-104) atau lari (~108 ke atas), sehingga arahnya
+ * cuma 8. Lingkaran penuh di Switch karena itu dibagi 8 sektor sama besar, dan tiap
+ * sumbu yang aktif diberi nilai penuh supaya serong tidak turun jadi jalan. Batas
+ * masuk dan keluar dibuat beda supaya tidak bergetar di perbatasan. */
 static void map_stick(int32_t sx, int32_t sy, uint8_t *ax, uint8_t *ay) {
-    const float x = (float)sx / 32767.0f, y = -(float)sy / 32767.0f;    /* PSP: bawah = + */
+    static const int8_t DIR[8][2] = {                                  /* PSP: bawah = + */
+        {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1} };
+    static int sector = -1, run;
+    const float x = (float)sx / 32767.0f, y = -(float)sy / 32767.0f;
     const float r = sqrtf(x * x + y * y);
     *ax = *ay = 128;
-    if (r < 0.15f) return;                                             /* zona mati */
-    const float t = fminf((r - 0.15f) / (0.80f - 0.15f), 1.0f);
-    const float k = t * 1.02f / r;
-    *ax = (uint8_t)lrintf(128.0f + fmaxf(-1.0f, fminf(1.0f, x * k)) * 127.0f);
-    *ay = (uint8_t)lrintf(128.0f + fmaxf(-1.0f, fminf(1.0f, y * k)) * 127.0f);
+    if (r < (sector < 0 ? 0.35f : 0.28f)) { sector = -1; run = 0; return; }
+    const float a = atan2f(y, x) / 0.78539816f;                        /* satuan 45 derajat */
+    if (sector < 0 || fabsf(remainderf(a - (float)sector, 8.0f)) > 0.59f)
+        sector = (int)lrintf(a) & 7;
+    run = r >= (run ? 0.55f : 0.65f);
+    const int level = run ? 127 : 94;
+    *ax = (uint8_t)(128 + DIR[sector][0] * level);
+    *ay = (uint8_t)(128 + DIR[sector][1] * level);
 }
 static void feed_pad(void) {
     static const struct { u64 nx; uint32_t psp; } map[] = {
