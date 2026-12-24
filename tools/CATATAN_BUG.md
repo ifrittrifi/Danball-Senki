@@ -178,3 +178,14 @@ diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asl
 - Pengaman: dsw_listener_ok() melewati panggilan itu (baris "lewati:" di log).
 - Sebab dasar (siapa melepas objek terlalu cepat) belum diketahui; mungkin sekeluarga
   dengan freeze 0892AA6C.
+
+## Macet di alokator (0897 4C5C) setelah pengaman pertama
+
+- Gejala: MACET, ra 08974C5C. Daftar blok kosong heap (arena 08F49C80) berujung ke alamat di
+  luar RAM, sehingga pencarian blok berputar tanpa henti.
+- Koreksi: 0897589C adalah free() heap, bukan pelepas pendengar C++.
+- Jalur: free() (08973FD0) mencoba kolam blok tetap dulu; bebas ganda ditolak kolam, lalu
+  diteruskan ke heap dengan header palsu.
+- Perbaikan: dsw_free_ok() hanya meneruskan blok bertanda AA55 yang heapnya cocok.
+- Belum diketahui: siapa yang membebaskan dua kali (log "lewati:" kini memuat pemanggilnya).
+  Bila blok sudah dipakai ulang sebelum bebas kedua, isinya masih bisa tertimpa.

@@ -47,7 +47,7 @@ function(fix_text_capacity list_var)
     message(FATAL_ERROR "perbaikan teks: instruksi 0893976C tidak ditemukan")
 endfunction()
 
-# Perbaikan tetap: fungsi 0897589C melepas simpul dari daftar milik sebuah objek. Kalau
+# Perbaikan tetap: fungsi 0897589C adalah free() heap milik game. Kalau
 # memori objeknya sudah dipakai ulang, panggilan dilewati (game/hooks.c) daripada crash.
 function(fix_dead_listener list_var out_dir)
     set(sources ${${list_var}})
@@ -58,7 +58,7 @@ function(fix_dead_listener list_var out_dir)
         if(at EQUAL -1)
             continue()
         endif()
-        string(REPLACE "${old}" "extern int dsw_listener_ok(void);\n${old}if (!dsw_listener_ok()) return; " text "${text}")
+        string(REPLACE "${old}" "extern int dsw_free_ok(void);\n${old}if (!dsw_free_ok()) return; " text "${text}")
         get_filename_component(base ${src} NAME)
         file(WRITE ${out_dir}/${base} "${text}")
         list(REMOVE_ITEM sources ${src})

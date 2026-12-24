@@ -24,22 +24,29 @@ static void movie_skip(void) {
 
 void (*psp_hook_movie_play)(void) = movie_skip;
 
-/* 0897589C(a0 = pemilik daftar, a1 = simpul): pada crash 2026-12-24 memori keduanya sudah
- * berisi data lain. Pemilik harus alamat RAM, dan objek di simpul+28 harus kosong atau
- * alamat RAM; selain itu jangan disentuh. */
+/* 0897589C(a0 = heap, a1 = header blok) adalah free() milik game, bukan pelepas pendengar.
+ * Penunjuk dari kolam blok 32 byte yang dibebaskan dua kali ditolak kolamnya lalu jatuh ke
+ * sini; "header"-nya adalah isi blok tetangga, dan kalau byte +25 kebetulan bukan nol, blok
+ * palsu itu masuk daftar kosong heap (crash/macet belakangan). Blok heap asli selalu
+ * bertanda AA55 di +26 dan menyimpan alamat heapnya di +20; selain itu jangan disentuh. */
 static int in_ram(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u && !(a & 3u); }
 
-int dsw_listener_ok(void) {
-    const uint32_t owner = psp_cpu.r[PSP_REG_A0], node = psp_cpu.r[PSP_REG_A0 + 1];
-    if (in_ram(owner) && in_ram(node)) {
+int dsw_free_ok(void) {
+    const uint32_t heap = psp_cpu.r[PSP_REG_A0], node = psp_cpu.r[PSP_REG_A0 + 1];
+    if (in_ram(heap) && in_ram(node) && psp_read16(node + 26) == 0xAA55u &&
+        psp_read32(node + 20) == heap) {
         const uint32_t obj = psp_read32(node + 28);
         if (!obj || in_ram(obj)) return 1;
     }
     static int logged;
-    if (logged < 16) {
+    if (logged < 32) {
         logged++;
-        fprintf(stderr, "lewati: objek sudah mati (0897589C a0 %08X a1 %08X ra %08X)\n",
-                owner, node, psp_cpu.r[31]);
+        const uint32_t sp = psp_cpu.r[29];
+        const int via_free = psp_cpu.r[31] == 0x0897400Cu && in_ram(sp);
+        /* dua pemanggil di atas free(), untuk mencari siapa yang membebaskan dua kali */
+        fprintf(stderr, "lewati: free palsu (ptr %08X heap %08X ra %08X dari %08X %08X)\n",
+                node + 32, heap, psp_cpu.r[31], via_free ? psp_read32(sp + 4) : 0u,
+                via_free ? psp_read32(sp + 16) : 0u);
     }
     return 0;
 }
