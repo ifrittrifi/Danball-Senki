@@ -81,7 +81,7 @@ typedef struct {
     uint64_t used;
 } texture;
 
-#define NTEX 256
+#define NTEX PSP_TEX_SLOTS
 static texture g_tex[NTEX];
 static uint64_t g_tick;
 
@@ -205,18 +205,26 @@ static const texture *get_texture(const psp_draw_state *st) {
         clutkey = seen_key;
     }
 
+    /* petunjuk letak menurut kunci, supaya tidak menyisir semua tempat tiap gambar */
+    static uint16_t hint[2048];
+    const uint32_t key = ((addr >> 4) ^ (clutkey * 0x9E3779B1u) ^ (bufw << 7) ^ (uint32_t)(lw << 3 | lh)) & 2047u;
     texture *t = NULL, *old = &g_tex[0];
     static texture *last;                   /* consecutive draws mostly repeat it */
     if (last && last->px && last->addr == addr && last->bufw == bufw && last->fmt == fmt &&
         last->swz == swz && last->clutkey == clutkey && last->w == w && last->h == h)
         t = last;
+    if (!t) {
+        texture *c = &g_tex[hint[key]];
+        if (c->px && c->addr == addr && c->bufw == bufw && c->fmt == fmt && c->swz == swz &&
+            c->clutkey == clutkey && c->w == w && c->h == h) t = c;
+    }
     for (int i = 0; !t && i < NTEX; i++) {
         texture *c = &g_tex[i];
         if (c->px && c->addr == addr && c->bufw == bufw && c->fmt == fmt && c->swz == swz &&
             c->clutkey == clutkey && c->w == w && c->h == h) { t = c; break; }
         if (c->used < old->used) old = c;
     }
-    if (t) last = t;
+    if (t) { last = t; hint[key] = (uint16_t)(t - g_tex); }
     if (t && t->serial == st->serial) { t->used = ++g_tick; return t; }
 
     uint32_t len;
@@ -248,6 +256,7 @@ static const texture *get_texture(const psp_draw_state *st) {
         t = old;
         t->addr = addr; t->bufw = bufw; t->fmt = fmt; t->swz = swz; t->clutkey = clutkey;
         t->w = w; t->h = h;
+        hint[key] = (uint16_t)(t - g_tex);
     }
     size_t need = (size_t)w * (size_t)h;
     if (need > t->cap) {

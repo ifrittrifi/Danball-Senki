@@ -189,3 +189,10 @@ diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asl
 - Perbaikan: dsw_free_ok() hanya meneruskan blok bertanda AA55 yang heapnya cocok.
 - Belum diketahui: siapa yang membebaskan dua kali (log "lewati:" kini memuat pemanggilnya).
   Bila blok sudah dipakai ulang sebelum bebas kedua, isinya masih bisa tertimpa.
+
+## Adegan berat turun ke 3 fps (log 2026-12-25)
+
+- Gejala: ~250 unggahan tekstur di SETIAP frame, gambar ~315 ms.
+- Sebab (disimpulkan dari log): tempat tekstur hanya 256, adegan butuh lebih, jadi saling
+  menggusur; tiap ganti ukuran juga menunggu GPU (idle).
+- Perbaikan: 768 tempat + petunjuk letak; gambar lama dibuang setelah fence, tanpa menunggu.

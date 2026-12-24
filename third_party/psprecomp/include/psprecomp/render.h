@@ -45,10 +45,13 @@ typedef struct {
 
 /* The decoded texture of the current state, RGBA8, for a GPU backend. `gen`
  * changes whenever the pixels of cache slot `slot` (0..255) change. */
+/* Jumlah tekstur yang disimpan sekaligus. Adegan berat memakai lebih dari 256; bila tempatnya
+ * kurang, semuanya dibuang dan diunggah ulang tiap frame. */
+#define PSP_TEX_SLOTS 768
 typedef struct {
     const uint32_t *px;
     int      w, h;
-    uint32_t slot;
+    uint32_t slot;              /* < PSP_TEX_SLOTS */
     uint64_t gen;
 } psp_texture_info;
 int  psp_render_texture(const psp_draw_state *st, psp_texture_info *out);

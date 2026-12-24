@@ -40,6 +40,7 @@ INSTANCE_FUNCS(DECLARE)
 DEVICE_FUNCS(DECLARE)
 
 #define FRAMES     2
+#define TRASH_MAX  256
 static int g_texscale = 1;       /* pembesaran tekstur: 1, 2 atau 4 */
 
 /* Filter tekstur dihitung CPU di tengah frame, jadi dibatasi supaya tidak bikin patah-patah:
@@ -115,7 +116,10 @@ static struct {
 
     target targets[MAX_TARGETS];
     depth_buf depths[MAX_DEPTHS];
-    gpu_tex tex[256];
+    gpu_tex tex[PSP_TEX_SLOTS];
+    /* gambar lama yang masih mungkin dipakai GPU: dibuang setelah frame-nya selesai */
+    struct { img im; VkDescriptorSet sets[8]; } trash[FRAMES][TRASH_MAX];
+    int ntrash[FRAMES];
     img white, copy;              /* copy: a target sampling itself */
     VkDescriptorSet white_set, copy_sets[8];
     VkFramebuffer fb[MAX_TARGETS][MAX_DEPTHS];
@@ -194,6 +198,17 @@ static void wait_fence(int f) {
 
 /* ---- command buffers ----------------------------------------------------- */
 
+static void drop_sets(VkDescriptorSet *sets);
+
+/* Hanya setelah fence frame f ditunggu. */
+static void empty_trash(int f) {
+    for (int i = 0; i < g.ntrash[f]; i++) {
+        drop_sets(g.trash[f][i].sets);
+        destroy_image(&g.trash[f][i].im);
+    }
+    g.ntrash[f] = 0;
+}
+
 static void begin(void) {
     if (g.recording) return;
     const int f = g.frame;
@@ -202,6 +217,7 @@ static void begin(void) {
         vkResetFences_(g.dev, 1, &g.fence[f]);
         g.fence_pending[f] = 0;
     }
+    empty_trash(f);
     g.verts[f].used = g.stage[f].used = 0;
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                     .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
@@ -336,6 +352,17 @@ static void idle(void) {
     psp_vk_waiting = 1;
     vkDeviceWaitIdle_(g.dev);
     psp_vk_waiting = 0;
+}
+
+/* Ganti isi sebuah tempat tekstur: gambar lamanya disingkirkan dulu. */
+static void retire(gpu_tex *gt) {
+    begin();    /* masuk daftar frame yang sedang direkam, bukan yang akan datang */
+    if (g.ntrash[g.frame] == TRASH_MAX) { idle(); begin(); }
+    const int f = g.frame, i = g.ntrash[f]++;
+    g.trash[f][i].im = gt->im;
+    memcpy(g.trash[f][i].sets, gt->sets, sizeof gt->sets);
+    memset(&gt->im, 0, sizeof gt->im);
+    memset(gt->sets, 0, sizeof gt->sets);
 }
 
 /* ---- guest pixels -------------------------------------------------------- */
@@ -910,7 +937,7 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
             const uint64_t t_decode = psp_ukur_ns();
             const int ada_tekstur = psp_render_texture(st, &ti);
             psp_ukur.decode_ns += psp_ukur_ns() - t_decode;
-            if (ada_tekstur && ti.slot < 256) {
+            if (ada_tekstur && ti.slot < PSP_TEX_SLOTS) {
                 gpu_tex *gt = &g.tex[ti.slot];
                 /* Pembesaran tekstur: sampai g_texscale kali, paling besar 1024.
                  * Koordinat tekstur ternormalisasi, jadi shader tidak perlu tahu. */
@@ -918,9 +945,7 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
                 while (s < g_texscale && ti.w * ti.h <= FILTER_MAX_PX && ti.w * s * 2 <= 1024 &&
                        ti.h * s * 2 <= 1024 && g_up[0]) s *= 2;
                 if (gt->im.image && (gt->im.w != ti.w * s || gt->im.h != ti.h * s)) {
-                    idle();
-                    drop_sets(gt->sets);
-                    destroy_image(&gt->im);
+                    retire(gt);     /* tanpa menunggu GPU */
                 }
                 if (!gt->im.image) {
                     if (make_image(&gt->im, ti.w * s, ti.h * s, VK_FORMAT_R8G8B8A8_UNORM, TEX_USAGE)) return;
@@ -1147,7 +1172,7 @@ static const psp_render_backend backend = { "vulkan", vk_backend_init, vk_backen
 
 void psp_vk_set_texture_scale(int scale) {
     g_texscale = scale >= 4 ? 4 : scale >= 2 ? 2 : 1;
-    for (int i = 0; i < 256; i++) g.tex[i].gen = 0;      /* unggah ulang */
+    for (int i = 0; i < PSP_TEX_SLOTS; i++) g.tex[i].gen = 0;      /* unggah ulang */
 }
 
 int psp_vk_init(const psp_vk_host *host, int scale) {
@@ -1205,10 +1230,10 @@ int psp_vk_init(const psp_vk_host *host, int scale) {
                                       .pSetLayouts = both, .pushConstantRangeCount = 1,
                                       .pPushConstantRanges = &pr };
     CHECK(vkCreatePipelineLayout_(g.dev, &pl, NULL, &g.layout));
-    VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2500 };
+    VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096 };
     VkDescriptorPoolCreateInfo dp = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                       .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
-                                      .maxSets = 2500, .poolSizeCount = 1, .pPoolSizes = &ps };
+                                      .maxSets = 4096, .poolSizeCount = 1, .pPoolSizes = &ps };
     CHECK(vkCreateDescriptorPool_(g.dev, &dp, NULL, &g.desc_pool));
     VkShaderModuleCreateInfo sm = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                                     .codeSize = sizeof ge_vert_spv, .pCode = ge_vert_spv };
@@ -1252,7 +1277,8 @@ void psp_vk_shutdown(void) {
     psp_render_select("software");
     for (int i = 0; i < MAX_TARGETS; i++) drop_target(i);
     for (int i = 0; i < MAX_DEPTHS; i++) destroy_image(&g.depths[i].depth);
-    for (int i = 0; i < 256; i++) destroy_image(&g.tex[i].im);
+    for (int i = 0; i < PSP_TEX_SLOTS; i++) destroy_image(&g.tex[i].im);
+    for (int f = 0; f < FRAMES; f++) empty_trash(f);
     destroy_image(&g.white);
     destroy_image(&g.copy);
     for (int f = 0; f < FRAMES; f++) {
