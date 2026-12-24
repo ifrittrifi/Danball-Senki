@@ -161,3 +161,8 @@ tipe 1/3 atau berada di chunk HSEM.
 ## Panduan lapangan (SeekFile psp_ins 1107)
 261 pesan diterjemahkan (maks 44 huruf; asli maks 54). Uji harness dengan semua pesan
 diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asli.
+
+## Crash saat membuka peta kota (ISO terjemahan)
+- Gejala: PPSSPP "Invalid Memory Access" begitu peta dibuka; blok heap setelah buffer teks tertimpa.
+- Sebab: label tempat di peta hanya muat 16 huruf (termasuk spasi); "Misora Town Station" 19 huruf.
+- Solusi: semua label peta di inggris.tsv dibatasi 16 huruf. Peta Misora Town sudah diuji, heap utuh.
