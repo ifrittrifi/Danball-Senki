@@ -344,7 +344,7 @@ static void quit_game(void) {
  * sumbu yang aktif diberi nilai penuh supaya serong tidak turun jadi jalan. Batas
  * masuk dan keluar dibuat beda supaya tidak bergetar di perbatasan. */
 static void map_stick(int32_t sx, int32_t sy, uint8_t *ax, uint8_t *ay) {
-    static const int8_t DIR[8][2] = {                                  /* PSP: bawah = + */
+    static const int8_t ARAH[8][2] = {                                  /* PSP: bawah = + */
         {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1} };
     static int sector = -1, run;
     const float x = (float)sx / 32767.0f, y = -(float)sy / 32767.0f;
@@ -356,8 +356,8 @@ static void map_stick(int32_t sx, int32_t sy, uint8_t *ax, uint8_t *ay) {
         sector = (int)lrintf(a) & 7;
     run = r >= (run ? 0.55f : 0.65f);
     const int level = run ? 127 : 94;
-    *ax = (uint8_t)(128 + DIR[sector][0] * level);
-    *ay = (uint8_t)(128 + DIR[sector][1] * level);
+    *ax = (uint8_t)(128 + ARAH[sector][0] * level);
+    *ay = (uint8_t)(128 + ARAH[sector][1] * level);
 }
 static void feed_pad(void) {
     static const struct { u64 nx; uint32_t psp; } map[] = {
