@@ -47,11 +47,34 @@ function(fix_text_capacity list_var)
     message(FATAL_ERROR "perbaikan teks: instruksi 0893976C tidak ditemukan")
 endfunction()
 
+# Perbaikan tetap: fungsi 0897589C melepas simpul dari daftar milik sebuah objek. Kalau
+# memori objeknya sudah dipakai ulang, panggilan dilewati (game/hooks.c) daripada crash.
+function(fix_dead_listener list_var out_dir)
+    set(sources ${${list_var}})
+    set(old "void psp_func_0897589C(void) { ")
+    foreach(src ${sources})
+        file(READ ${src} text)
+        string(FIND "${text}" "${old}" at)
+        if(at EQUAL -1)
+            continue()
+        endif()
+        string(REPLACE "${old}" "extern int dsw_listener_ok(void);\n${old}if (!dsw_listener_ok()) return; " text "${text}")
+        get_filename_component(base ${src} NAME)
+        file(WRITE ${out_dir}/${base} "${text}")
+        list(REMOVE_ITEM sources ${src})
+        list(APPEND sources ${out_dir}/${base})
+        set(${list_var} ${sources} PARENT_SCOPE)
+        return()
+    endforeach()
+    message(FATAL_ERROR "perbaikan crash: fungsi 0897589C tidak ditemukan")
+endfunction()
+
 # Perintah C tidak boleh memakai ";" (pemisah daftar di CMake): satu pernyataan per baris.
 function(apply_cheats list_var out_dir)
     set(s ${${list_var}})
     # DIMATIKAN: membuat game macet saat Battle Start (lihat tools/CATATAN_BUG.md).
     # fix_text_capacity(s)
+    fix_dead_listener(s ${out_dir})
     # HUD pemain, regen per detik. LP: sekarang +12, maksimum +8. BP: sekarang +396, maksimum +400.
     cheat_patch(s ${out_dir} 08D568C8 dsw_cheat_lp "dsw_regen(r_a1 + 12, r_a1 + 8, dsw_cheat_lp)")
     cheat_patch(s ${out_dir} 08D5692C dsw_cheat_bp "dsw_regen(r_s5 + 396, r_s5 + 400, dsw_cheat_bp)")

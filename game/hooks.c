@@ -24,6 +24,26 @@ static void movie_skip(void) {
 
 void (*psp_hook_movie_play)(void) = movie_skip;
 
+/* 0897589C(a0 = pemilik daftar, a1 = simpul): pada crash 2026-12-24 memori keduanya sudah
+ * berisi data lain. Pemilik harus alamat RAM, dan objek di simpul+28 harus kosong atau
+ * alamat RAM; selain itu jangan disentuh. */
+static int in_ram(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u && !(a & 3u); }
+
+int dsw_listener_ok(void) {
+    const uint32_t owner = psp_cpu.r[PSP_REG_A0], node = psp_cpu.r[PSP_REG_A0 + 1];
+    if (in_ram(owner) && in_ram(node)) {
+        const uint32_t obj = psp_read32(node + 28);
+        if (!obj || in_ram(obj)) return 1;
+    }
+    static int logged;
+    if (logged < 16) {
+        logged++;
+        fprintf(stderr, "lewati: objek sudah mati (0897589C a0 %08X a1 %08X ra %08X)\n",
+                owner, node, psp_cpu.r[31]);
+    }
+    return 0;
+}
+
 /* Saklar cheat (cheat.ini). Dipakai baris yang disisipkan switch/cheat_patches.cmake
  * ke salinan hasil terjemahan overlay battle. */
 int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;

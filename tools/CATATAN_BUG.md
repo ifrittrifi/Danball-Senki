@@ -171,3 +171,10 @@ diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asl
 - Gejala: PPSSPP "Invalid Memory Access" begitu peta dibuka; blok heap setelah buffer teks tertimpa.
 - Sebab: label tempat di peta hanya muat 16 huruf (termasuk spasi); "Misora Town Station" 19 huruf.
 - Solusi: semua label peta di inggris.tsv dibatasi 16 huruf. Peta Misora Town sudah diuji, heap utuh.
+
+## Crash di lapangan: objek pendengar sudah mati (2026-12-24)
+- Jejak: 0897400C -> 0897589C, muatan 08975964 dari alamat sampah. Objek 08F58410 sudah
+  berisi string skrip, jadi pemiliknya (a0) juga sampah.
+- Pengaman: dsw_listener_ok() melewati panggilan itu (baris "lewati:" di log).
+- Sebab dasar (siapa melepas objek terlalu cepat) belum diketahui; mungkin sekeluarga
+  dengan freeze 0892AA6C.
