@@ -64,7 +64,6 @@ game dimuat dari situ.
 ```
 resolusi=3
 filter_tekstur=2
-gpu=1
 video=1
 penajaman_video=1
 vsync=0
@@ -73,7 +72,7 @@ boost=1
 
 Angkanya kelipatan resolusi asli PSP: `1` = 480x272, `2` = 960x544, `3` = 1440x816 (bawaan), `4` = 1920x1088. Makin besar makin berat.
 
-`gpu=1` (bawaan): semua piksel digambar GPU lewat Vulkan; CPU mengurus logika game, posisi titik, dan membaca tekstur. `gpu=0` kembali ke penggambar CPU bila grafisnya bermasalah.
+Semua piksel selalu digambar GPU lewat Vulkan (tidak bisa diubah; baris `gpu=` di `config.ini` lama diabaikan); CPU mengurus logika game, posisi titik, dan membaca tekstur. Penggambar CPU hanya dipakai otomatis bila GPU gagal dinyalakan.
 
 Nilai di `config.ini` yang sudah ada tidak diubah oleh versi baru; edit sendiri atau hapus berkasnya supaya dibuat ulang.
 
@@ -83,6 +82,6 @@ Nilai di `config.ini` yang sudah ada tidak diubah oleh versi baru; edit sendiri 
 
 `penajaman_video=1` (bawaan): video diperbesar ke 960x544 lalu garis tepinya dipertegas. `0`: apa adanya. Waktu per frame tercatat di log.
 
-`boost` hanya berlaku bila `gpu=0`: menaikkan CPU ke 1,78 GHz (sistem menurunkan clock GPU sebagai gantinya).
+`boost` hanya berlaku bila GPU gagal dipakai: menaikkan CPU ke 1,78 GHz (sistem menurunkan clock GPU sebagai gantinya).
 
 L + R + Minus menyimpan `dump.bin` (isi memori PSP, untuk mencari bug gambar). Berisi data game, jangan dibagikan ke umum.

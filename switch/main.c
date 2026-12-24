@@ -50,7 +50,7 @@ static PadState g_pad;
  * GPU hanya menampilkan gambar jadi, penggambarannya sendiri di CPU. */
 static void boost_off(void) { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
 
-static int g_want_gpu = 1, g_want_boost = 1, g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
+static int g_want_boost = 1, g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
 
 static void load_config(void) {
     int scale = 3, texscale = 2;
@@ -62,7 +62,6 @@ static void load_config(void) {
             if (sscanf(line, " resolusi = %d", &v) == 1) scale = v;
             if (sscanf(line, " filter_tekstur = %d", &v) == 1) texscale = v;
             if (sscanf(line, " boost = %d", &v) == 1) g_want_boost = v;
-            if (sscanf(line, " gpu = %d", &v) == 1) g_want_gpu = v;
             if (sscanf(line, " video = %d", &v) == 1) g_want_video = v;
             if (sscanf(line, " vsync = %d", &v) == 1) g_want_vsync = v != 0;
             if (sscanf(line, " penajaman_video = %d", &v) == 1) g_want_sharpen = v != 0;
@@ -75,22 +74,20 @@ static void load_config(void) {
               "resolusi=3\n"
               "# Filter tekstur supaya gambar tidak buram: 1 = mati, 2 atau 4 (lebih halus, lebih berat).\n"
               "filter_tekstur=2\n"
-              "# gpu=1: digambar GPU. 0: digambar CPU (cadangan bila grafis GPU bermasalah).\n"
-              "gpu=1\n"
               "# video=1: cutscene diputar (A, B atau + untuk melewati). 0: semua dilewati.\n"
               "video=1\n"
               "# penajaman_video=1: garis tepi video dipertegas. 0: apa adanya.\n"
               "penajaman_video=1\n"
               "# vsync=0: tempo diatur jam game saja. 1: tampilan menunggu layar.\n"
               "vsync=0\n"
-              "# boost: hanya berlaku bila gpu=0. CPU dinaikkan ke 1,78 GHz.\n"
+              "# boost: hanya berlaku bila GPU gagal dipakai. CPU dinaikkan ke 1,78 GHz.\n"
               "boost=1\n", f);
         fclose(f);
     }
     psp_render_set_scale(scale);
     psp_vk_set_texture_scale(texscale);
     fprintf(stderr, "config: filter_tekstur %d\n", texscale);
-    fprintf(stderr, "config: resolusi %d, gpu %d, vsync %d\n", psp_render_scale(), g_want_gpu, g_want_vsync);
+    fprintf(stderr, "config: resolusi %d, vsync %d\n", psp_render_scale(), g_want_vsync);
 }
 
 extern void (*dsw_play_movie)(void);
@@ -477,7 +474,7 @@ int main(void) {
         load_config();
         load_cheats();
         consoleExit(NULL);            /* jendela dipakai Vulkan */
-        if (vkp_init(g_want_gpu, g_want_vsync) != 0) {
+        if (vkp_init(1, g_want_vsync)   /* selalu GPU; CPU hanya bila GPU gagal */ != 0) {
             vkp_shutdown();
             consoleInit(NULL);
             wait_exit("Vulkan gagal. Lihat Danball-Senki.log.");
