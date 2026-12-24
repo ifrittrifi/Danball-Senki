@@ -1,0 +1,75 @@
+# Hanya yang berubah dikompilasi ulang (objek lama diambil dari cache, lewat ccache).
+# Nama mengikuti repo lain (Rune-Frontier). Jalan pertama sama lamanya dengan "build"
+# karena cache masih kosong. Kalau hasilnya mencurigakan, pakai "build" (dari nol).
+name: no-cache-build
+
+# Hanya jalan manual: tab Actions > no-cache-build > Run workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nro:
+    name: Danball-Senki.nro (Switch, Vulkan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ifrittrifi/MesaBO2-Switch
+          ref: ec3db004e54066cacac044e3f051ec8e1e208472
+          path: mesabo2
+      - name: Siapkan SDK (dicek SHA-256)
+        run: |
+          set -eu
+          out=$(sh mesabo2/tools/fetch-sdk.sh "$RUNNER_TEMP/sdk")
+          echo "$out"
+          echo "$out" | tail -n1 >> "$GITHUB_ENV"
+      - name: Versi image devkitA64
+        id: image
+        run: |
+          docker pull devkitpro/devkita64:latest
+          echo "id=$(docker image inspect --format '{{.Id}}' devkitpro/devkita64:latest)" >> "$GITHUB_OUTPUT"
+      - name: Pulihkan cache objek
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: dsw-obj-${{ steps.image.outputs.id }}-${{ github.run_id }}
+          restore-keys: |
+            dsw-obj-${{ steps.image.outputs.id }}-
+      - name: Bangun (devkitA64)
+        id: compile
+        run: |
+          mkdir -p "$RUNNER_TEMP/ccache"
+          docker run --rm -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=2G -e CCACHE_COMPILERCHECK=content -e CCACHE_UMASK=000 \
+            -v "$RUNNER_TEMP/ccache:/ccache" -v "$MESA_SDK:/mesa-sdk:ro" -v "$GITHUB_WORKSPACE:/src" -v "$RUNNER_TEMP/out:/out" \
+            devkitpro/devkita64:latest sh -euc '
+              dkp-pacman -S --needed --noconfirm switch-cmake switch-zlib switch-libexpat switch-pkg-config switch-ffmpeg >/dev/null
+              export DEVKITPRO=/opt/devkitpro
+              apt-get update -qq && apt-get install -y -qq ccache >/dev/null
+              cmake -S /src/switch -B /out/nx -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DMESABO2_ROOT=/src/mesabo2 -DMESA_SDK=/mesa-sdk -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+              cmake --build /out/nx -j"$(nproc)"
+              # Daftar alamat fungsi, untuk membaca laporan crash Atmosphere dari build ini.
+              $DEVKITPRO/devkitA64/bin/aarch64-none-elf-nm -n /out/nx/Danball-Senki.elf > /out/nx/simbol.txt || true
+              ccache -s'
+      - name: Simpan cache objek
+        if: always() && steps.compile.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: dsw-obj-${{ steps.image.outputs.id }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Danball-Senki-nro
+          path: ${{ runner.temp }}/out/nx/Danball-Senki.nro
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Danball-Senki-simbol
+          path: ${{ runner.temp }}/out/nx/simbol.txt
+          if-no-files-found: warn
+          retention-days: 30
