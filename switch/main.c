@@ -1,5 +1,7 @@
 /* Program uji Switch: menjalankan kode hasil terjemahan dan mencatat ke Danball-Senki.log. */
 #include <math.h>
+#include <stdalign.h>
+#include <stdint.h>
 #include <psprecomp/cpu.h>
 #include <psprecomp/mem.h>
 #include <psprecomp/hle.h>
@@ -472,6 +474,20 @@ static int load_elf(const char *path, uint32_t *end) {
     }
     free(b);
     return 0;
+}
+
+/* Crash asli (bukan macet) mematikan program tanpa jejak di log. Penangan ini mencatat
+ * alamatnya; "fungsi ini" dipakai untuk mencocokkan alamat dengan simbol.txt. */
+alignas(16) u8 __nx_exception_stack[0x4000];
+u64 __nx_exception_stack_size = sizeof __nx_exception_stack;
+
+void __libnx_exception_handler(ThreadExceptionDump *d) {
+    fprintf(stderr, "CRASH: jenis 0x%X pc %016lX lr %016lX far %016lX sp %016lX\n",
+            (unsigned)d->error_desc, (unsigned long)d->pc.x, (unsigned long)d->lr.x,
+            (unsigned long)d->far.x, (unsigned long)d->sp.x);
+    fprintf(stderr, "CRASH: fungsi ini %016lX | kode game ra %08X sp %08X\n",
+            (unsigned long)(uintptr_t)&__libnx_exception_handler,
+            (unsigned)psp_cpu.r[31], (unsigned)psp_cpu.r[29]);
 }
 
 int main(void) {
