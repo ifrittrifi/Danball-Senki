@@ -383,12 +383,24 @@ static void frame(int stopped) {
     if ((held & combo) == combo && (padGetButtonsDown(&g_pad) & combo)) dump_memory();
     feed_pad();
     g_beat++;
-    g_in_present = 1;
+    /* Tampilkan hanya bila game berganti framebuffer, atau tiap 100 ms sebagai penjaga.
+     * vkp_present yang dipanggil tiap vblank menunggu layar ~16 ms; begitu game tertinggal,
+     * vblank berikutnya sudah jatuh tempo lagi sehingga game hampir tidak kebagian CPU
+     * (terukur: tampil 4,9 dari 5 detik, transisi menu molor beberapa detik). */
+    static uint32_t shown_fb;
+    static u64 shown_at;
+    const uint32_t fb = psp_display_framebuffer();
     const u64 t0 = armGetSystemTick();
-    vkp_present(stopped);
-    const u64 d = armTicksToNs(armGetSystemTick() - t0);
-    present_ns += d;
-    g_in_present = 0;
+    u64 d = 0;
+    if (stopped || fb != shown_fb || armTicksToNs(t0 - shown_at) >= 100000000ull) {
+        g_in_present = 1;
+        vkp_present(stopped);
+        d = armTicksToNs(armGetSystemTick() - t0);
+        present_ns += d;
+        g_in_present = 0;
+        shown_fb = fb;
+        shown_at = t0;
+    }
     if (!stopped) {
         log_speed();
         ukur_frame(psp_display_framebuffer(), d);
