@@ -195,16 +195,28 @@ static const texture *get_texture(const psp_draw_state *st) {
     if (fmt > 10) return NULL;
     if (!bufw) bufw = (uint32_t)w;
     uint32_t clutkey = 0;
-    if (fmt >= 4 && fmt <= 7)
-        clutkey = (uint32_t)hash_bytes(st->clut, 1024, r[0xC5] + 1) | 1;
+    if (fmt >= 4 && fmt <= 7) {
+        /* Thousands of draws share one palette: hash it once per load, not per draw. */
+        static uint32_t seen_load, seen_mode, seen_key;
+        if (!st->clut_serial || st->clut_serial != seen_load || r[0xC5] != seen_mode) {
+            seen_load = st->clut_serial; seen_mode = r[0xC5];
+            seen_key = (uint32_t)hash_bytes(st->clut, 1024, r[0xC5] + 1) | 1;
+        }
+        clutkey = seen_key;
+    }
 
     texture *t = NULL, *old = &g_tex[0];
-    for (int i = 0; i < NTEX; i++) {
+    static texture *last;                   /* consecutive draws mostly repeat it */
+    if (last && last->px && last->addr == addr && last->bufw == bufw && last->fmt == fmt &&
+        last->swz == swz && last->clutkey == clutkey && last->w == w && last->h == h)
+        t = last;
+    for (int i = 0; !t && i < NTEX; i++) {
         texture *c = &g_tex[i];
         if (c->px && c->addr == addr && c->bufw == bufw && c->fmt == fmt && c->swz == swz &&
             c->clutkey == clutkey && c->w == w && c->h == h) { t = c; break; }
         if (c->used < old->used) old = c;
     }
+    if (t) last = t;
     if (t && t->serial == st->serial) { t->used = ++g_tick; return t; }
 
     uint32_t len;

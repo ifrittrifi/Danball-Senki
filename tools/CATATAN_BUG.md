@@ -59,7 +59,12 @@ Status: **selesai** (ada bukti), **selesai, belum diuji di perangkat**, atau **t
 - Terbuka (sementara dicatat lalu dilewati, dengan dump otomatis).
 
 ### Freeze (putaran tak berujung di tabel Lua, 0892AA6C)
-- Terbuka. Butuh `macet.bin` dan log.
+- Terbuka. macet.bin 2026-12-24 (balik dari battle ke field, ra 0892AA24, tabel
+  08F51070, node 092D7F30): banyak objek string di 08F53000-08F53FFF sudah tertimpa
+  objek C++ game (vtable 08BBA658 / 08BB9548), jadi hash kuncinya sampah dan pencarian
+  rantai tabel berputar. Memori skrip dipakai ulang selagi masih dirujuk; siapa yang
+  melepasnya belum diketahui. Langkah berikut: periksa alokator partisi/VPL/FPL di HLE
+  terhadap blok yang tumpang tindih.
 
 ### Layar gelap sebelum gameplay
 - Terbuka. Butuh log dan lama gelap dalam detik.

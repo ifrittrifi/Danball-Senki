@@ -337,15 +337,18 @@ static void quit_game(void) {
  * tombol arah kiri/kanan (ganti target / geser kamera di battle), tekan stik kanan =
  * SELECT (ganti sudut kamera). PSP tidak punya stik kanan, jadi hanya bisa lewat tombol. */
 
-/* Stik Switch bergerak dalam lingkaran: serong penuh cuma ~70% di tiap sumbu, sedangkan
- * analog PSP bisa mencapai sudutnya. Arah dipertahankan, lingkaran direntangkan jadi
- * kotak; nilai di luar jangkauan dipotong supaya tidak berbalik arah. */
+/* Stik Switch bergerak dalam lingkaran dan jarang mencapai 100% di segala arah,
+ * sedangkan analog PSP bisa mencapai sudut kotak. Kekuatan dorongan dihitung dari jarak
+ * ke tengah, jadi sama ke semua arah: di bawah 15% diam, 80% ke atas sudah penuh.
+ * Saat penuh, keluarannya dibawa ke tepi kotak PSP. */
 static void map_stick(int32_t sx, int32_t sy, uint8_t *ax, uint8_t *ay) {
     const float x = (float)sx / 32767.0f, y = -(float)sy / 32767.0f;    /* PSP: bawah = + */
-    const float r = sqrtf(x * x + y * y), m = fmaxf(fabsf(x), fabsf(y));
+    const float r = sqrtf(x * x + y * y);
     *ax = *ay = 128;
-    if (r < 0.12f) return;                                             /* zona mati */
-    const float k = fminf(r * 1.05f, 1.0f) / m;
+    if (r < 0.15f) return;                                             /* zona mati */
+    const float t = fminf((r - 0.15f) / (0.80f - 0.15f), 1.0f);
+    float k = t / r;
+    if (t >= 1.0f) k = 1.0f / fmaxf(fabsf(x), fabsf(y));
     *ax = (uint8_t)lrintf(128.0f + fmaxf(-1.0f, fminf(1.0f, x * k)) * 127.0f);
     *ay = (uint8_t)lrintf(128.0f + fmaxf(-1.0f, fminf(1.0f, y * k)) * 127.0f);
 }

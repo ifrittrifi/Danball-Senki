@@ -32,6 +32,7 @@ typedef struct {
     const uint32_t *reg;      /* [256]: last argument of every GE command */
     const uint8_t  *clut;     /* 1024 bytes, as loaded by CLUTLOAD */
     uint32_t        serial;   /* changes when texture memory may have changed */
+    uint32_t        clut_serial; /* changes on every CLUTLOAD; 0 = not tracked */
 } psp_draw_state;
 
 typedef struct {

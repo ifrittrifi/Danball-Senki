@@ -304,7 +304,7 @@ void ge_draw_prim(ge_state *g, int type, int count) {
 
     batch b;
     b.g = g; b.n = 0;
-    b.st.reg = g->reg; b.st.clut = g->clut; b.st.serial = g->serial;
+    b.st.reg = g->reg; b.st.clut = g->clut; b.st.serial = g->serial; b.st.clut_serial = g->clut_serial;
     b.prim = type == PSP_PRIM_SPRITES ? PSP_PRIM_SPRITES : PSP_PRIM_TRIANGLES;
 
     cvert q[3];

@@ -9,6 +9,7 @@ typedef struct {
     uint32_t vaddr, iaddr;
     uint8_t clut[1024];
     uint32_t serial;
+    uint32_t        clut_serial;
     uint64_t unsupported;
 } ge_state;
 

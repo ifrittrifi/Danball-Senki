@@ -320,6 +320,11 @@ static void run_list_inner(ge_queue *q) {
             uint32_t n = (arg & 0x3F) * 32;
             if (n > sizeof g_st.clut) n = sizeof g_st.clut;
             for (uint32_t k = 0; src && k < n; k++) g_st.clut[k] = psp_read8(src + k);
+            {
+                static uint32_t loads;          /* never reset, so never reused */
+                if (!++loads) loads = 1;
+                g_st.clut_serial = loads;
+            }
             break;
         }
         case 0xCB: case 0xCC: g_st.serial++; break;     /* texture flush/sync */
