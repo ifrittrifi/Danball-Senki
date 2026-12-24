@@ -9,6 +9,7 @@
  * strong evidence the recompiled code around it is behaving too.
  */
 
+#include "psprecomp/ukur.h"
 #include "psprecomp/hle.h"
 
 #include <stdio.h>
@@ -404,6 +405,8 @@ static int32_t do_read(io_file *h, uint32_t dst, uint32_t size) {
     clock_gettime(CLOCK_MONOTONIC, &t1);
     g_read_us += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000ll + (t1.tv_nsec - t0.tv_nsec) / 1000);
     g_read_bytes += got;
+    psp_ukur.sd_us += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000ll + (t1.tv_nsec - t0.tv_nsec) / 1000);
+    psp_ukur.sd_bytes += got;
     if (h->disc && g_npatch && got) apply_patches(tmp, pos, got);
     /* PES6PORT: PES6_DISC_READ_LOG=file lists every read of the disc image as
      * "<vblank> <image offset> <bytes>" (which archive members a scene loads). */

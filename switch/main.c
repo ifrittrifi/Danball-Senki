@@ -14,6 +14,7 @@
 #include "vk_present.h"
 #include "audio.h"
 #include "video.h"
+#include "ukur.h"
 #include "unlock.h"
 #include "rpool.h"
 #include <psprecomp/overlay.h>
@@ -323,6 +324,7 @@ static void play_movie(void) {
         padUpdate(&g_pad);
     }
     psp_threadman_set_realtime(1);
+    ukur_ulang();             /* video bukan bagian dari beban game */
     g_in_video = 0;
 }
 
@@ -384,9 +386,13 @@ static void frame(int stopped) {
     g_in_present = 1;
     const u64 t0 = armGetSystemTick();
     vkp_present(stopped);
-    present_ns += armTicksToNs(armGetSystemTick() - t0);
+    const u64 d = armTicksToNs(armGetSystemTick() - t0);
+    present_ns += d;
     g_in_present = 0;
-    if (!stopped) log_speed();
+    if (!stopped) {
+        log_speed();
+        ukur_frame(psp_display_framebuffer(), d);
+    }
 }
 
 static void on_vblank(void) { apply_money(); apply_unlock(); frame(0); }

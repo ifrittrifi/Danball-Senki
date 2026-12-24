@@ -4,6 +4,7 @@
  * VRAM is not written. A shadow copy of the guest bytes under each target
  * tells when the CPU or a block transfer wrote there, so those rows can be
  * uploaded, and a block transfer out of a target reads it back first. */
+#include "psprecomp/ukur.h"
 #include "psprecomp/render_vk.h"
 #include "psprecomp/render.h"
 #include "psprecomp/mem.h"
@@ -186,7 +187,9 @@ static void wait_fence(int f) {
     psp_vk_waiting = 1;
     vkWaitForFences_(g.dev, 1, &g.fence[f], VK_TRUE, UINT64_MAX);
     psp_vk_waiting = 0;
-    g_wait_ns += now_ns() - t;
+    const unsigned long long d = now_ns() - t;
+    g_wait_ns += d;
+    psp_ukur.wait_ns += d;
 }
 
 /* ---- command buffers ----------------------------------------------------- */
@@ -820,6 +823,7 @@ static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
         clock_gettime(CLOCK_MONOTONIC, &b);
         g_filter_ns += (unsigned long long)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
         g_filter_count++;
+        psp_ukur.filters++;
         g_filter_used += px_count;
         cache_keep(hash, shape, px, (size_t)px_count * (size_t)(s * s) * 4u);
         upload(&gt->im, px, 0, 0, ti->w * s, ti->h * s);
@@ -903,7 +907,10 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
             flags |= 1 | 64;
         } else {
             psp_texture_info ti;
-            if (psp_render_texture(st, &ti) && ti.slot < 256) {
+            const uint64_t t_decode = psp_ukur_ns();
+            const int ada_tekstur = psp_render_texture(st, &ti);
+            psp_ukur.decode_ns += psp_ukur_ns() - t_decode;
+            if (ada_tekstur && ti.slot < 256) {
                 gpu_tex *gt = &g.tex[ti.slot];
                 /* Pembesaran tekstur: sampai g_texscale kali, paling besar 1024.
                  * Koordinat tekstur ternormalisasi, jadi shader tidak perlu tahu. */
@@ -920,7 +927,13 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
                     gt->gen = 0;
                     gt->seen = 0;
                 }
-                if (gt->gen != ti.gen) upload_texture(gt, &ti, s);
+                if (gt->gen != ti.gen) {
+                    const uint64_t t_upload = psp_ukur_ns();
+                    upload_texture(gt, &ti, s);
+                    psp_ukur.upload_ns += psp_ukur_ns() - t_upload;
+                    psp_ukur.uploads++;
+                    psp_ukur.upload_px += (uint64_t)ti.w * (uint64_t)ti.h;
+                }
                 pc.tex[0] = 1.0f / (float)ti.w; pc.tex[1] = 1.0f / (float)ti.h;
                 set = descriptor(gt->sets, &gt->im, kind);
                 flags |= 1;

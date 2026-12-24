@@ -1,5 +1,6 @@
 /* psprecomp — Allegrex CPU state. See include/psprecomp/cpu.h. */
 
+#include "psprecomp/ukur.h"
 #include "psprecomp/cpu.h"
 
 #include <string.h>
@@ -19,3 +20,5 @@ void psp_cpu_reset(void) {
      * a reset CPU with a null stack is the correct starting point, and a game
      * that faults on a null $sp is telling us the loader did not run. */
 }
+
+psp_ukur_t psp_ukur;

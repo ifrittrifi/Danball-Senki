@@ -43,6 +43,7 @@
 #  define _DEFAULT_SOURCE 1
 #endif
 
+#include "psprecomp/ukur.h"
 #include "psprecomp/hle.h"
 #include "psprecomp/dispatch.h"
 
@@ -512,13 +513,16 @@ void psp_threadman_run(void) {
                  * vblank hook (window, input) keeps its cadence. */
                 uint64_t nap = when - g_now;
                 if (nap > 4000) nap = 4000;
+                const uint64_t mulai_diam = psp_ukur_ns();
                 if (g_idle_spin) {
                     const uint64_t until = host_usec() + nap;
                     while (host_usec() < until) { }
+                    psp_ukur.idle_ns += psp_ukur_ns() - mulai_diam;
                     continue;
                 }
                 struct timespec ts = { 0, (long)nap * 1000L };
                 nanosleep(&ts, NULL);
+                psp_ukur.idle_ns += psp_ukur_ns() - mulai_diam;
                 continue;
             }
             if (when > g_now) g_now = when;

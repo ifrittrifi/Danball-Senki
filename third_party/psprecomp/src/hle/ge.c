@@ -14,6 +14,7 @@
  * command's argument is kept in reg[], which is what those two read.
  */
 
+#include "psprecomp/ukur.h"
 #include "psprecomp/hle.h"
 #include "psprecomp/render.h"
 #include "../ge_xform.h"
@@ -203,7 +204,9 @@ static void run_list(ge_queue *q) {
     clock_gettime(CLOCK_MONOTONIC, &a);
     run_list_inner(q);
     clock_gettime(CLOCK_MONOTONIC, &b);
-    g_list_ns += (unsigned long long)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
+    const unsigned long long ns = (unsigned long long)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
+    g_list_ns += ns;
+    psp_ukur.list_ns += ns;
 }
 
 static void run_list_inner(ge_queue *q) {
@@ -234,6 +237,8 @@ static void run_list_inner(ge_queue *q) {
             uint32_t count = arg & 0xFFFF;
             g_ge.prims[type]++;
             g_ge.vertices += count;
+            psp_ukur.verts += count;
+            psp_ukur.draws++;
             ge_draw_prim(&g_st, (int)type, (int)count);
             break;
         }

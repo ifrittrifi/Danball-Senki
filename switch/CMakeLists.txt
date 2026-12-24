@@ -13,7 +13,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/cheat_patches.cmake)
 apply_cheats(GENERATED ${CMAKE_CURRENT_BINARY_DIR}/hooked)
 
 add_executable(Danball-Senki
-    main.c vk_present.c audio.c video.c psmf.c sharpen.c unlock.c ${ROOT}/game/rpool.c ${ROOT}/game/hooks.c
+    main.c vk_present.c audio.c video.c psmf.c sharpen.c unlock.c ukur.c ${ROOT}/game/rpool.c ${ROOT}/game/hooks.c
     ${P}/src/cpu.c ${P}/src/mem.c ${P}/src/dispatch.c ${P}/src/ovl.c ${P}/src/interp.c ${P}/src/ctors.c ${P}/src/render.c ${P}/src/render_vk.c ${P}/src/ge_xform.c ${P}/src/vfpu.c
     ${P}/src/hle/hle.c ${P}/src/hle/sysmem.c ${P}/src/hle/threadman.c ${P}/src/hle/display.c
     ${P}/src/hle/ge.c ${P}/src/hle/sascore.c ${P}/src/hle/iofilemgr.c ${P}/src/hle/misc.c
