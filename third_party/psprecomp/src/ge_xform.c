@@ -109,7 +109,9 @@ static uint32_t light(const ge_state *g, const float wp[3], const float wn[3], u
 }
 
 /* A vertex in clip space (screen space already in through mode). */
-typedef struct { float x, y, z, w, u, v, fog; uint32_t rgba; } cvert;
+typedef struct { float x, y, z, w, u, v, fog; uint32_t rgba;     psp_vertex p;           /* hasil proyeksi, hanya bila inside */
+    int inside;             /* di dalam kedua bidang potong: tidak perlu dipotong */
+} cvert;
 
 static void fetch(const ge_state *g, const layout *l, uint32_t a, cvert *o) {
     const uint32_t *r = g->reg;
@@ -248,14 +250,23 @@ static void mix(const cvert *a, const cvert *b, float t, cvert *o) {
     o->rgba = c;
 }
 
+/* Proyeksikan sekali per titik: di strip satu titik dipakai sampai tiga segitiga. */
+static void prepare(const ge_state *g, cvert *c, int through) {
+    c->inside = through || (plane(c, 0) >= 0 && plane(c, 1) >= 0);
+    if (c->inside) project(g, c, through, &c->p);
+}
+
 /* `flip` marks the odd triangles of a strip, whose winding is reversed. */
 static void triangle(batch *b, const cvert *a, const cvert *c1, const cvert *c2, int through, int flip) {
     const ge_state *g = b->g;
-    cvert poly[8], tmp[8];
+    psp_vertex s[8];
     int n = 3;
-    poly[0] = *a; poly[1] = *c1; poly[2] = *c2;
-    uint32_t flat = c2->rgba;
-    if (!through) {
+    const uint32_t flat = c2->rgba;
+    if (a->inside && c1->inside && c2->inside) {
+        s[0] = a->p; s[1] = c1->p; s[2] = c2->p;
+    } else {
+        cvert poly[8], tmp[8];
+        poly[0] = *a; poly[1] = *c1; poly[2] = *c2;
         for (int which = 0; which < 2; which++) {
             int m = 0;
             for (int i = 0; i < n; i++) {
@@ -268,9 +279,8 @@ static void triangle(batch *b, const cvert *a, const cvert *c1, const cvert *c2,
             if (n < 3) return;
             memcpy(poly, tmp, (size_t)n * sizeof *poly);
         }
+        for (int i = 0; i < n; i++) project(g, &poly[i], through, &s[i]);
     }
-    psp_vertex s[8];
-    for (int i = 0; i < n; i++) project(g, &poly[i], through, &s[i]);
     if (!(g->reg[0x50] & 1))
         for (int i = 0; i < n; i++) s[i].rgba = flat;
 
@@ -317,6 +327,7 @@ void ge_draw_prim(ge_state *g, int type, int count) {
         if (k + 1 > top) top = k + 1;
         cvert c;
         fetch(g, &l, vbase + k * (uint32_t)l.stride, &c);
+        if (type != PSP_PRIM_SPRITES) prepare(g, &c, l.through);
         switch (type) {
         case PSP_PRIM_TRIANGLES:
             q[i % 3] = c;

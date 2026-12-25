@@ -128,6 +128,10 @@ static struct {
     /* state of the open render pass */
     int in_pass, cur_t, cur_d;
     VkPipeline bound;
+    int state_ok;                 /* last_* sama dengan isi command buffer */
+    VkRect2D last_sc;
+    float last_constant[4];
+    push last_pc;
     VkDescriptorSet bound_set, bound_st;
 
     uint64_t tick, frame_no;
@@ -562,6 +566,7 @@ static int begin_pass(int t, int d) {
     vkCmdSetViewport_(g.cmd[g.frame], 0, 1, &vp);
     g.in_pass = 1; g.cur_t = t; g.cur_d = d;
     g.bound = VK_NULL_HANDLE; g.bound_set = g.bound_st = VK_NULL_HANDLE;
+    g.state_ok = 0;
     return 0;
 }
 
@@ -1093,10 +1098,21 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
     const int sx0 = clampi(x0 * k, 0, tg->color.w), sy0 = clampi(y0 * k, 0, tg->color.h);
     const int sx1 = clampi((x1 + 1) * k, sx0, tg->color.w), sy1 = clampi((y1 + 1) * k, sy0, tg->color.h);
     VkRect2D sc = { { sx0, sy0 }, { (uint32_t)(sx1 - sx0), (uint32_t)(sy1 - sy0) } };
-    vkCmdSetScissor_(cmd, 0, 1, &sc);
-    vkCmdSetBlendConstants_(cmd, constant);
-    vkCmdPushConstants_(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                        0, sizeof pc, &pc);
+    /* Ribuan gambar per frame memakai keadaan yang sama: kirim hanya bila berubah. */
+    if (!g.state_ok || memcmp(&sc, &g.last_sc, sizeof sc)) {
+        vkCmdSetScissor_(cmd, 0, 1, &sc);
+        g.last_sc = sc;
+    }
+    if (!g.state_ok || memcmp(constant, g.last_constant, sizeof constant)) {
+        vkCmdSetBlendConstants_(cmd, constant);
+        memcpy(g.last_constant, constant, sizeof constant);
+    }
+    if (!g.state_ok || memcmp(&pc, &g.last_pc, sizeof pc)) {
+        vkCmdPushConstants_(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                            0, sizeof pc, &pc);
+        g.last_pc = pc;
+    }
+    g.state_ok = 1;
     VkDeviceSize vo = off;
     vkCmdBindVertexBuffers_(cmd, 0, 1, &g.verts[g.frame].buf, &vo);
     if (alpha_pass) {

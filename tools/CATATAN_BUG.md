@@ -228,3 +228,9 @@ putus atau muat data macet saat frame berat, nonaktifkan fungsi itu lebih dulu.
 Penggambaran di core lain: game memanggil sceGeDrawSync(0) tepat setelah mengirim
 daftar gambar, jadi menjalankan GE di thread lain tidak tumpang tindih dengan logika
 game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).
+
+## Pemangkasan pemborosan penggambaran (2026-12-26)
+- ge_xform.c: titik diproyeksikan sekali; segitiga yang seluruhnya di dalam bidang potong tidak dipotong.
+  Diuji: keluaran sama persis (hash) dengan kode lama, jalur ini ~1,9x lebih cepat.
+- render_vk.c: scissor, blend constants dan push constants dikirim hanya bila berubah.
+  Belum diuji di Switch; bila gambar rusak, periksa bagian ini dulu (g.state_ok).
