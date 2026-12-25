@@ -338,27 +338,31 @@ static void quit_game(void) {
  * tombol arah kiri/kanan (ganti target / geser kamera di battle), tekan stik kanan =
  * SELECT (ganti sudut kamera). PSP tidak punya stik kanan, jadi hanya bisa lewat tombol. */
 
-/* Game ini tidak memakai analog secara halus: tiap sumbu hanya dibaca sebagai diam
- * (simpangan sampai ~72), jalan (~80-104) atau lari (~108 ke atas), sehingga arahnya
- * cuma 8. Lingkaran penuh di Switch karena itu dibagi 8 sektor sama besar, dan tiap
- * sumbu yang aktif diberi nilai penuh supaya serong tidak turun jadi jalan. Batas
- * masuk dan keluar dibuat beda supaya tidak bergetar di perbatasan. */
+/* Arah gerak di game halus 360 derajat, tetapi tiap sumbu analog punya zona mati
+ * sendiri (64 satuan dari tengah) yang dibuang dulu. Kalau nilai stik diteruskan apa
+ * adanya, arah jadi membelok ke sumbu dan lingkaran tersendat. Jadi zona mati itu
+ * ditambahkan per sumbu (64 + komponen arah * 63), sehingga sisa yang dibaca game
+ * tepat searah stik. Kuat dorongan hanya dua: jalan atau lari, dengan batas masuk dan
+ * keluar yang berbeda supaya tidak bergetar. */
 static void map_stick(int32_t sx, int32_t sy, uint8_t *ax, uint8_t *ay) {
-    static const int8_t ARAH[8][2] = {                                  /* PSP: bawah = + */
-        {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1} };
-    static int sector = -1, run;
-    const float x = (float)sx / 32767.0f, y = -(float)sy / 32767.0f;
+    static int on, run;
+    const float x = (float)sx / 32767.0f, y = -(float)sy / 32767.0f;   /* PSP: bawah = + */
     const float r = sqrtf(x * x + y * y);
     *ax = *ay = 128;
-    if (r < (sector < 0 ? 0.35f : 0.28f)) { sector = -1; run = 0; return; }
-    const float a = atan2f(y, x) / 0.78539816f;                        /* satuan 45 derajat */
-    if (sector < 0 || fabsf(remainderf(a - (float)sector, 8.0f)) > 0.59f)
-        sector = (int)lrintf(a) & 7;
+    on = r >= (on ? 0.28f : 0.35f);
+    if (!on) { run = 0; return; }
     run = r >= (run ? 0.55f : 0.65f);
-    const int level = run ? 127 : 94;
-    *ax = (uint8_t)(128 + ARAH[sector][0] * level);
-    *ay = (uint8_t)(128 + ARAH[sector][1] * level);
+    const float m = run ? 63.0f : 39.0f;                              /* 39 = jalan */
+    const float c[2] = { x / r, y / r };
+    uint8_t *const out[2] = { ax, ay };
+    for (int i = 0; i < 2; i++) {
+        const float e = fabsf(c[i]) * m;
+        if (e < 0.5f) continue;
+        const int off = (int)lrintf(64.0f + e);
+        *out[i] = (uint8_t)(c[i] < 0 ? 128 - off : 128 + off);
+    }
 }
+
 static void feed_pad(void) {
     static const struct { u64 nx; uint32_t psp; } map[] = {
         { HidNpadButton_Minus, 0x0001 }, { HidNpadButton_Plus,  0x0008 },

@@ -204,3 +204,10 @@ diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asl
 - Sebab: tekstur yang tidak kebagian jatah filter membiarkan gen basi, sehingga tiap gambar
   yang memakainya menghitung sidik seluruh isinya lagi.
 - Perbaikan: sidik dihitung sekali per isi; dicoba lagi paling banyak sekali per frame.
+
+## Analog: gerak melingkar tersendat (arah hanya 8)
+- Penyebab: `map_stick` di `switch/main.c` sendiri yang membagi stik jadi 8 sektor. Game mendukung 360 derajat.
+- Game membuang zona mati 64 satuan **per sumbu** (objek pad 0x08FF42B0, +220).
+- Perbaikan: tiap sumbu = 128 ± (64 + |komponen arah| * m); m = 63 lari, 39 jalan.
+- Sisa (kode game): arah dekat sumbu masih menempel ke sumbu, sekitar 10 derajat saat lari, 22 saat jalan.
+- Diuji di simulasi PC, belum di Switch.
