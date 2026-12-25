@@ -86,6 +86,7 @@ static void load_config(void) {
 }
 
 extern void (*dsw_play_movie)(void);
+extern int dsw_cam_mode;
 extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill, dsw_cheat_regen_ammo, dsw_cheat_cooldown, dsw_cheat_exp;
 
 /* "true" (huruf besar/kecil bebas) menyalakan; "1" dari berkas lama juga diterima. */
@@ -346,9 +347,9 @@ static void quit_game(void) {
 }
 
 /* Tombol Switch -> bit sceCtrl. Posisi tombol sama dengan PSP: A=lingkaran (OK di game
- * Jepang), B=silang, X=segitiga, Y=kotak. Stik kiri = analog. ZL/ZR = tombol arah
- * kiri/kanan (ganti target di battle), tekan stik kanan = SELECT (ganti sudut kamera).
- * PSP tidak punya ZL/ZR maupun stik kanan, jadi hanya bisa lewat tombol. */
+ * Jepang), B=silang, X=segitiga, Y=kotak. Stik kiri = analog. ZL/ZR dan stik kanan
+ * kiri/kanan = tombol arah kiri/kanan; di battle mode d-pad dipilih otomatis (ZL/ZR ganti
+ * target, stik kanan putar kamera). Tekan stik kanan = SELECT (ganti sudut kamera). */
 
 /* Arah gerak di game halus 360 derajat, tetapi tiap sumbu analog punya zona mati
  * sendiri (64 satuan dari tengah) yang dibuang dulu. Kalau nilai stik diteruskan apa
@@ -388,8 +389,16 @@ static void feed_pad(void) {
     uint32_t bits = 0;
     for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
         if (held & map[i].nx) bits |= map[i].psp;
+    /* Battle: stik kanan selalu memutar kamera, ZL/ZR selalu mengganti target. */
     if (held & HidNpadButton_ZL) bits |= 0x0080;
     if (held & HidNpadButton_ZR) bits |= 0x0020;
+    const HidAnalogStickState cam = padGetStickPos(&g_pad, 1);
+    dsw_cam_mode = 1;
+    if ((cam.x < -16000 || cam.x > 16000) && !(held & HidNpadButton_Y)) {
+        dsw_cam_mode = 2;
+        bits &= ~0x00A0u;
+        bits |= cam.x < 0 ? 0x0080 : 0x0020;
+    }
     if (held & HidNpadButton_StickR) bits |= 0x0001;
 
     const HidAnalogStickState s = padGetStickPos(&g_pad, 0);

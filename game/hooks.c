@@ -98,6 +98,12 @@ void dsw_regen(uint32_t cur, uint32_t max, int rate) {
     if ((max ? v > 0.0f : v >= 0.0f) && v < m)   /* gauge kosong tetap diisi */ psp_write_f32(cur, v + add < m ? v + add : m);
 }
 
+/* Mode d-pad kiri/kanan di battle (menu +928): 0 = ganti target, 1 = putar kamera.
+ * Aslinya dibalik dengan d-pad atas; di port dipilih otomatis oleh tombol yang dipakai.
+ * dsw_cam_mode: 0 = biarkan game, 1 = ganti target (ZL/ZR), 2 = kamera (stik kanan). */
+int dsw_cam_mode;
+void dsw_cam_apply(uint32_t menu) { psp_write32(menu + 928, dsw_cam_mode == 2); }
+
 /* exp_multiplier: EXP yang baru didapat dikali; batasnya EXP maksimum game. */
 uint32_t dsw_exp_kali(uint32_t gain) {
     if ((int32_t)gain <= 0 || dsw_cheat_exp < 2) return gain;

@@ -234,3 +234,8 @@ game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).
   Diuji: keluaran sama persis (hash) dengan kode lama, jalur ini ~1,9x lebih cepat.
 - render_vk.c: scissor, blend constants dan push constants dikirim hanya bila berubah.
   Belum diuji di Switch; bila gambar rusak, periksa bagian ini dulu (g.state_ok).
+
+## Kontrol battle: kamera dan target (2026-12-26)
+- Menu battle (vtable 08CB0478) +928: 0 = d-pad kiri/kanan ganti target, 1 = putar kamera;
+  d-pad atas membaliknya (kode 08CA8958). Hook di 08CA8868 memilih mode: stik kanan = kamera,
+  selain itu target (ZL/ZR). Diuji di simulasi PC, belum di Switch.
