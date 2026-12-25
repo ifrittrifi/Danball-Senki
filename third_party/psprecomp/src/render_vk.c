@@ -86,6 +86,7 @@ typedef struct {
     img im; uint64_t gen; VkDescriptorSet sets[8];
     uint64_t seen, changed;       /* isi terakhir dan frame saat berubah */
     int churn, plain;             /* seberapa sering berubah; sudah diunggah tanpa filter */
+    uint64_t hash, tried;         /* sidik isi `seen`; frame terakhir filternya ditunda */
 } gpu_tex;
 
 typedef struct { uint32_t key; VkPipeline pipe; } pipe_entry;
@@ -814,22 +815,26 @@ static void scale2x(const uint32_t *src, int w, int h, uint32_t *dst) {
 
 /* Perbesar tekstur ke s kali lalu unggah. Bila filter tidak kebagian jatah, pikselnya
  * hanya digandakan (murah) dan gen dibiarkan, supaya difilter di frame berikutnya. */
-static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
+static int upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
     if (s == 1) {
         upload(&gt->im, ti->px, 0, 0, ti->w, ti->h);
         gt->gen = ti->gen;
-        return;
+        return 1;
     }
+    /* Jatah filter frame ini sudah habis untuk tekstur ini: piksel polosnya sudah di GPU,
+     * jangan dihitung ulang di tiap gambar yang memakainya. */
+    if (gt->seen == ti->gen && gt->plain && gt->tried == g.frame_no) return 0;
     if (g_filter_frame != g.frame_no) { g_filter_frame = g.frame_no; g_filter_used = 0; }
     if (gt->seen != ti->gen) {                    /* isi baru: hitung seberapa sering berubah */
         gt->churn = gt->seen && g.frame_no - gt->changed < 8 ? gt->churn + 1 : 0;
         gt->seen = ti->gen;
+        gt->hash = texture_hash(ti->px, (size_t)ti->w * (size_t)ti->h);
         gt->changed = g.frame_no;
         gt->plain = 0;
     }
     const int px_count = ti->w * ti->h;
     const int animated = gt->churn >= 3;
-    const uint64_t hash = texture_hash(ti->px, (size_t)px_count);
+    const uint64_t hash = gt->hash;
     const uint32_t shape = (uint32_t)ti->w | (uint32_t)ti->h << 12 | (uint32_t)s << 24;
     const uint32_t *kept = cache_find(hash, shape);
     if (kept) {
@@ -837,7 +842,7 @@ static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
         upload(&gt->im, kept, 0, 0, ti->w * s, ti->h * s);
         gt->gen = ti->gen;
         gt->plain = 0;
-        return;
+        return 1;
     }
     if (!animated && (!g_filter_used || g_filter_used + px_count <= FILTER_BUDGET_PX)) {
         struct timespec a, b;
@@ -855,8 +860,9 @@ static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
         cache_keep(hash, shape, px, (size_t)px_count * (size_t)(s * s) * 4u);
         upload(&gt->im, px, 0, 0, ti->w * s, ti->h * s);
         gt->gen = ti->gen;
-        return;
+        return 1;
     }
+    int sent = 0;
     if (!gt->plain) {
         uint32_t *out = g_up[0];
         for (int y = 0; y < ti->h * s; y++) {
@@ -865,8 +871,11 @@ static void upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
         }
         upload(&gt->im, g_up[0], 0, 0, ti->w * s, ti->h * s);
         gt->plain = 1;
+        sent = 1;
     }
     if (animated) gt->gen = ti->gen;
+    else gt->tried = g.frame_no;
+    return sent;
 }
 
 static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int count) {
@@ -954,10 +963,12 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
                 }
                 if (gt->gen != ti.gen) {
                     const uint64_t t_upload = psp_ukur_ns();
-                    upload_texture(gt, &ti, s);
+                    const int sent = upload_texture(gt, &ti, s);
                     psp_ukur.upload_ns += psp_ukur_ns() - t_upload;
-                    psp_ukur.uploads++;
-                    psp_ukur.upload_px += (uint64_t)ti.w * (uint64_t)ti.h;
+                    if (sent) {
+                        psp_ukur.uploads++;
+                        psp_ukur.upload_px += (uint64_t)ti.w * (uint64_t)ti.h;
+                    }
                 }
                 pc.tex[0] = 1.0f / (float)ti.w; pc.tex[1] = 1.0f / (float)ti.h;
                 set = descriptor(gt->sets, &gt->im, kind);

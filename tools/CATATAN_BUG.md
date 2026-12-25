@@ -196,3 +196,11 @@ diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asl
 - Sebab (disimpulkan dari log): tempat tekstur hanya 256, adegan butuh lebih, jadi saling
   menggusur; tiap ganti ukuran juga menunggu GPU (idle).
 - Perbaikan: 768 tempat + petunjuk letak; gambar lama dibuang setelah fence, tanpa menunggu.
+
+## Lonjakan "unggah" 100-300 ms (log 2026-12-25)
+
+- Gejala: ribuan unggahan per frame padahal "tekstur" (decode) hanya 1 ms, turun sedikit
+  demi sedikit tiap frame.
+- Sebab: tekstur yang tidak kebagian jatah filter membiarkan gen basi, sehingga tiap gambar
+  yang memakainya menghitung sidik seluruh isinya lagi.
+- Perbaikan: sidik dihitung sekali per isi; dicoba lagi paling banyak sekali per frame.
