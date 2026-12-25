@@ -217,3 +217,14 @@ diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asl
 - Diuji di PC (boot, muat save, field). Harness harus memasang hook dan cheat_patches, kalau tidak macet di video.
 - Sekali dari 14 jalan (runtime semua -O3) ada panggilan ke alamat sampah saat memuat; tidak terulang di 8 jalan
   konfigurasi akhir. Belum diketahui penyebabnya. Bila di Switch muncul crash baru, coba kembali ke -O1.
+
+## Tunggu vblank saat gambar sudah telat
+Loop tenggat game (0897B850) menunggu vblank sampai hitungan mencapai target, minimal
+satu kali -- juga bila targetnya sudah lewat. Di log Switch "diam" 6-23 ms per gambar
+pada battle berat. `psp_vblank_telat` (game/hooks.c) melewati tunggu itu hanya bila
+hitungan >= target; thread lain tetap diberi giliran 200 us. Bila muncul gejala suara
+putus atau muat data macet saat frame berat, nonaktifkan fungsi itu lebih dulu.
+
+Penggambaran di core lain: game memanggil sceGeDrawSync(0) tepat setelah mengirim
+daftar gambar, jadi menjalankan GE di thread lain tidak tumpang tindih dengan logika
+game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).

@@ -148,12 +148,21 @@ static void hle_SetFrameBuf(void) {
  * have during bring-up, because it tells you whether the game is looping or
  * stuck. */
 #define PSP_VBLANK_USEC 16683u   /* 59.94 Hz */
+/* 1 = gambar ini sudah melewati tenggatnya, tidak perlu menunggu vblank berikutnya.
+ * Diisi per game (game/hooks.c); bawaannya selalu menunggu. */
+__attribute__((weak)) int psp_vblank_telat(void) { return 0; }
 static void hle_WaitVblank(void) {
     g_vblank_count++;
     /* PES6PORT: on hardware this blocks until the next vblank, which is when
      * other threads (loader, sound, ...) get CPU. With a cooperative scheduler
      * it must yield, or a render loop starves every peer. */
     psp_callbacks_run();
+    if (psp_vblank_telat()) {
+        /* tetap serahkan CPU sebentar ke thread lain (muat data, suara) */
+        psp_thread_sleep_usec(200);
+        psp_ret(SCE_KERNEL_ERROR_OK);
+        return;
+    }
     uint64_t now = psp_time_usec();
     psp_thread_sleep_usec(PSP_VBLANK_USEC - now % PSP_VBLANK_USEC);
     psp_ret(SCE_KERNEL_ERROR_OK);

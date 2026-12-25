@@ -51,6 +51,16 @@ int dsw_free_ok(void) {
     return 0;
 }
 
+/* Loop tenggat di 0897B850: menunggu vblank sampai hitungan mencapai target (s5), dan
+ * selalu minimal satu kali -- juga saat gambar sudah telat, sehingga sampai 16,7 ms
+ * terbuang tiap gambar di battle berat. Hitungan >= target = telat. Pada tunggu
+ * terakhir yang normal hitungan masih target-1, jadi batas 30 fps tidak berubah. */
+int psp_vblank_telat(void) {
+    if (psp_cpu.r[31] != 0x0897B874u) return 0;
+    const uint32_t hitungan = psp_read32(psp_cpu.r[20] - 20812u);
+    return (int32_t)(hitungan - psp_cpu.r[21]) >= 0;
+}
+
 /* Saklar cheat (cheat.ini). Dipakai baris yang disisipkan switch/cheat_patches.cmake
  * ke salinan hasil terjemahan overlay battle. */
 int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;
