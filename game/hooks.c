@@ -63,7 +63,8 @@ int psp_vblank_telat(void) {
 
 /* Saklar cheat (cheat.ini). Dipakai baris yang disisipkan switch/cheat_patches.cmake
  * ke salinan hasil terjemahan overlay battle. */
-int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill;
+int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill,
+    dsw_cheat_regen_ammo;
 
 static uint64_t now_ms(void) {
     struct timespec t;
@@ -95,4 +96,32 @@ void dsw_regen(uint32_t cur, uint32_t max, int rate) {
     const float m = max ? psp_read_f32(max) : (float)(int16_t)psp_read16(psp_read32(0x08C38D58u) + 20);
     const float add = m * (float)rate / 100.0f;
     if ((max ? v > 0.0f : v >= 0.0f) && v < m)   /* gauge kosong tetap diisi */ psp_write_f32(cur, v + add < m ? v + add : m);
+}
+
+/* Unit yang sedang ditampilkan HUD (dikendalikan pemain). */
+uint32_t dsw_hud_unit;
+
+/* Regen ammo: tiap detik peluru terpakai berkurang rate% dari isi magasin (minimal 1).
+ * Peluru terpakai ada di unit + 936 + slot*8 + 6. Dipanggil saat game menghitung sisa
+ * peluru; hanya unit pemain. */
+void dsw_regen_ammo(uint32_t unit, uint32_t slot, int mag, int rate) {
+    static struct { uint32_t addr; uint64_t tick, seen; } st[4];
+    static unsigned next;
+    if (unit != dsw_hud_unit || slot > 3 || mag <= 0) return;
+    const uint32_t addr = unit + 936 + slot * 8 + 6;
+    const uint64_t now = now_ms();
+    unsigned i = 0;
+    while (i < 4 && st[i].addr != addr) i++;
+    if (i == 4 || now - st[i].seen > 2000) {
+        if (i == 4) i = next++ % 4;
+        st[i].addr = addr;
+        st[i].tick = st[i].seen = now;
+        return;
+    }
+    st[i].seen = now;
+    if (now - st[i].tick < 1000) return;
+    st[i].tick = now;
+    const int used = (int16_t)psp_read16(addr);
+    const int add = (mag * rate + 99) / 100;
+    if (used > 0) psp_write16(addr, (uint16_t)(used > add ? used - add : 0));
 }

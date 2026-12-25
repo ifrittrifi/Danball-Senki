@@ -34,7 +34,14 @@ Daftar yang diminta:
 C Gauge = float di unit +920 (1000 per bar), maksimum = s16 di *(0x08C38D58)+20; biaya
 jurus = bit 0-2 byte +18 tabel jurus. `regen_skill` = persen dari maksimum per detik (0-100, 0 = mati), dihitung saat HUD pemain
 digambar (08D56984), sama seperti regen_health; gauge kosong tetap diisi.
-Belum diuji di battle.
+Terbukti di battle pada simulasi PC (regen_skill=5: 4000, 4250, 4500, lalu mentok 5000).
+
+## Regen ammo (`regen_ammo`)
+Slot senjata 8 byte mulai unit+936, slot aktif di unit+520, peluru terpakai = s16 +6. Isi magasin
+tidak disimpan di unit: 08CF0198 menghitungnya (tabel senjata + bonus unit+1040), jadi regen
+disisipkan di 08CF0260 (s1 = unit, s0 = slot, s2 = magasin), hanya untuk unit HUD pemain.
+Persen dari magasin per detik, minimal 1 peluru. Diuji di PC: terpakai 1 kembali 0.
+Ganti senjata di battle: tombol bawah (D-pad); tembak: kotak.
 
 Isi ulang (cooldown) jurus: tempatnya belum ditemukan lewat pembacaan kode. Butuh
 tiga dump battle (L+R+Minus): sebelum jurus, saat sedang isi ulang, sesudah selesai.

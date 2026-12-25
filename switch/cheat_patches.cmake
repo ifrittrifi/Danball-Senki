@@ -13,7 +13,7 @@ function(cheat_patch list_var out_dir addr flag code)
         if(at EQUAL -1)
             break()
         endif()
-        string(REPLACE "${anchor}" "{ extern void dsw_regen(uint32_t, uint32_t, int); extern int ${flag}; if (${flag}) { ${code}; } }\n    ${anchor}" text "${text}")
+        string(REPLACE "${anchor}" "{ extern void dsw_regen(uint32_t, uint32_t, int); extern void dsw_regen_ammo(uint32_t, uint32_t, int, int); extern uint32_t dsw_hud_unit; extern int ${flag}; if (${flag}) { ${code}; } }\n    ${anchor}" text "${text}")
         get_filename_component(base ${src} NAME)
         file(WRITE ${out_dir}/${base} "${text}")
         list(REMOVE_ITEM sources ${src})
@@ -84,5 +84,9 @@ function(apply_cheats list_var out_dir)
     cheat_patch(s ${out_dir} 08D06494 dsw_cheat_ammo "r_a1 = 0")
     # C Gauge (+920, float, 1000 per bar) unit pemain: regen persen per detik (regen_skill).
     cheat_patch(s ${out_dir} 08D56984 dsw_cheat_skill "dsw_regen(r_s5 + 920, 0, dsw_cheat_skill)")
+    # Regen ammo unit pemain: catat unit HUD, lalu di hitungan sisa peluru (s1 = unit, s0 = slot,
+    # s2 = isi magasin) kurangi peluru terpakai.
+    cheat_patch(s ${out_dir} 08D56984 dsw_cheat_regen_ammo "dsw_hud_unit = r_s5")
+    cheat_patch(s ${out_dir} 08CF0260 dsw_cheat_regen_ammo "dsw_regen_ammo(r_s1, r_s0, (int)r_s2, dsw_cheat_regen_ammo)")
     set(${list_var} ${s} PARENT_SCOPE)
 endfunction()
