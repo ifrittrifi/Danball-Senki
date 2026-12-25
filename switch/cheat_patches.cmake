@@ -1,27 +1,35 @@
 # Cheat di rekompilasi statis: kode CWCheat menambal instruksi MIPS, yang di sini sudah
 # menjadi C. Jadi salinan hasil terjemahan (di direktori build) disisipi baris C yang
 # setara, tepat sebelum instruksi terkait. Saklarnya ada di game/hooks.c (cheat.ini).
+# Argumen tambahan (opsional): pola nama berkas; bawaan ovl_battle_funcs.c.
 function(cheat_patch list_var out_dir addr flag code)
+    set(pattern "ovl_battle_funcs\\.c$")
+    if(ARGC GREATER 5)
+        set(pattern "${ARGV5}")
+    endif()
+    set(found FALSE)
     set(sources ${${list_var}})
     set(anchor "/* ${addr}  ")
     foreach(src ${sources})
-        if(NOT src MATCHES "ovl_battle_funcs\\.c$")
+        if(NOT src MATCHES "${pattern}")
             continue()
         endif()
         file(READ ${src} text)
         string(FIND "${text}" "${anchor}" at)
         if(at EQUAL -1)
-            break()
+            continue()
         endif()
-        string(REPLACE "${anchor}" "{ extern void dsw_regen(uint32_t, uint32_t, int); extern void dsw_regen_ammo(uint32_t, uint32_t, int, int); extern uint32_t dsw_hud_unit; extern int ${flag}; if (${flag}) { ${code}; } }\n    ${anchor}" text "${text}")
+        string(REPLACE "${anchor}" "{ extern void dsw_regen(uint32_t, uint32_t, int); extern void dsw_regen_ammo(uint32_t, uint32_t, int, int); extern uint32_t dsw_hud_unit; extern uint32_t dsw_exp_kali(uint32_t); extern int ${flag}; if (${flag}) { ${code}; } }\n    ${anchor}" text "${text}")
         get_filename_component(base ${src} NAME)
         file(WRITE ${out_dir}/${base} "${text}")
-        list(REMOVE_ITEM sources ${src})
-        list(APPEND sources ${out_dir}/${base})
-        set(${list_var} ${sources} PARENT_SCOPE)
-        return()
+        list(REMOVE_ITEM ${list_var} ${src})
+        list(APPEND ${list_var} ${out_dir}/${base})
+        set(found TRUE)
     endforeach()
-    message(FATAL_ERROR "cheat ${flag}: instruksi ${addr} tidak ada di generated/ovl")
+    if(NOT found)
+        message(FATAL_ERROR "cheat ${flag}: instruksi ${addr} tidak ditemukan")
+    endif()
+    set(${list_var} ${${list_var}} PARENT_SCOPE)
 endfunction()
 
 # Perbaikan tetap: kotak teks game berkapasitas pas untuk teks Jepang (5 atau 80 huruf).
@@ -91,5 +99,8 @@ function(apply_cheats list_var out_dir)
     # Bar isi ulang jurus (menu +712, penuh 1200): di 08CA10A4, f12 = pengurangan frame ini.
     # Diperbesar supaya tiap detik tambah pulih regen_cooldown persen.
     cheat_patch(s ${out_dir} 08CA10A4 dsw_cheat_cooldown "psp_cpu.f[12] *= 1.0f + (float)dsw_cheat_cooldown / 5.0f")
+    # EXP karakter (08834E14) dan EXP senjata (088350xx), di EBOOT utama: v0 = EXP yang didapat.
+    cheat_patch(s ${out_dir} 08834E64 dsw_cheat_exp "r_v0 = dsw_exp_kali(r_v0)" "dsw_funcs_part")
+    cheat_patch(s ${out_dir} 08835030 dsw_cheat_exp "r_v0 = dsw_exp_kali(r_v0)" "dsw_funcs_part")
     set(${list_var} ${s} PARENT_SCOPE)
 endfunction()

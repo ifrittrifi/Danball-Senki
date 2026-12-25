@@ -93,7 +93,7 @@ static void load_config(void) {
 }
 
 extern void (*dsw_play_movie)(void);
-extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill, dsw_cheat_regen_ammo, dsw_cheat_cooldown;
+extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill, dsw_cheat_regen_ammo, dsw_cheat_cooldown, dsw_cheat_exp;
 
 /* "true" (huruf besar/kecil bebas) menyalakan; "1" dari berkas lama juga diterima. */
 static int is_true(const char *w) { return !strcasecmp(w, "true") || !strcmp(w, "1"); }
@@ -110,7 +110,7 @@ static void apply_money(void) {
 
 /* all_parts_in_inventory: diperiksa sekitar sekali sedetik, agar berlaku juga setelah
  * memuat save. Hasilnya ikut tersimpan bila game disimpan. */
-static int cheat_unlock, cheat_shop, cheat_skills, cheat_partners;
+static int cheat_unlock, cheat_shop, cheat_skills, cheat_partners, cheat_mastery, cheat_core;
 static void apply_unlock(void) {
     static unsigned tick;
     if (++tick % 60) return;
@@ -119,6 +119,8 @@ static void apply_unlock(void) {
     if (cheat_shop && (n = dsw_unlock_shop())) fprintf(stderr, "cheat: unlock_all_in_shop membuka %d\n", n);
     if (cheat_skills && (n = dsw_unlock_skills())) fprintf(stderr, "cheat: unlock_all_skills menambah %d\n", n);
     if (cheat_partners && (n = dsw_unlock_partners())) fprintf(stderr, "cheat: unlock_all_partners menambah %d\n", n);
+    if (cheat_mastery && (n = dsw_max_mastery())) fprintf(stderr, "cheat: max_all_weapon_mastery menaikkan %d\n", n);
+    if (cheat_core && (n = dsw_unlock_core_slots())) fprintf(stderr, "cheat: unlock_all_slot_core mengubah %d LBX\n", n);
 }
 
 static int persen(int v) { return v < 0 ? 0 : v > 100 ? 100 : v; }
@@ -137,6 +139,9 @@ static void load_cheats(void) {
             if (sscanf(line, " regen_cooldown = %d", &v) == 1) dsw_cheat_regen_cooldown = persen(v);
             char word[8];
             if (sscanf(line, " money = %d", &v) == 1) cheat_money = v;
+            if (sscanf(line, " exp_multiplier = %d", &v) == 1) dsw_cheat_exp = v < 0 ? 0 : v > 1000 ? 1000 : v;
+            if (sscanf(line, " max_all_weapon_mastery = %7s", word) == 1) cheat_mastery = is_true(word);
+            if (sscanf(line, " unlock_all_slot_core = %7s", word) == 1) cheat_core = is_true(word);
             if (sscanf(line, " all_parts_in_inventory = %7s", word) == 1) cheat_unlock = is_true(word);
             if (sscanf(line, " unlock_all_in_shop = %7s", word) == 1) cheat_shop = is_true(word);
             if (sscanf(line, " unlock_all_skills = %7s", word) == 1) cheat_skills = is_true(word);
@@ -147,8 +152,14 @@ static void load_cheats(void) {
         fclose(f);
     } else if ((f = fopen(DIR "cheat.ini", "w")) != NULL) {
         fputs("# Cheat. Dibaca saat game dibuka.\n"
-              "# money: uang dibuat tetap sebesar angka ini, misalnya money=99999999. 0 = mati.\n"
-              "money=0\n"
+              "# money: uang dibuat tetap sebesar angka ini, misalnya money=99999999. false = mati.\n"
+              "money=false\n"
+              "# exp_multiplier: EXP karakter dan EXP senjata yang didapat dikali angka ini (2-1000). false = mati.\n"
+              "exp_multiplier=false\n"
+              "# max_all_weapon_mastery: true = penguasaan semua jenis senjata 25 partner jadi maksimum (ikut tersimpan).\n"
+              "max_all_weapon_mastery=false\n"
+              "# unlock_all_slot_core: true = core box semua LBX yang dimiliki jadi ukuran L (ikut tersimpan).\n"
+              "unlock_all_slot_core=false\n"
               "# all_parts_in_inventory: true = senjata, part inti, dan part LBX (sampai inventaris penuh) diberikan (ikut tersimpan).\n"
               "all_parts_in_inventory=false\n"
               "# unlock_all_in_shop: true = semua part dan item dibuka di toko, tetap harus dibeli (ikut tersimpan).\n"
@@ -173,6 +184,8 @@ static void load_cheats(void) {
     fprintf(stderr, "cheat: money %d, all_parts_in_inventory %s, unlock_all_skills %s, unlock_all_partners %s\n", cheat_money,
             cheat_unlock ? "true" : "false", cheat_skills ? "true" : "false", cheat_partners ? "true" : "false");
     fprintf(stderr, "cheat: unlock_all_in_shop %s\n", cheat_shop ? "true" : "false");
+    fprintf(stderr, "cheat: exp_multiplier %d, max_all_weapon_mastery %s, unlock_all_slot_core %s\n", dsw_cheat_exp,
+            cheat_mastery ? "true" : "false", cheat_core ? "true" : "false");
     fprintf(stderr, "cheat: regen_health %d%%/detik, regen_battery %d%%/detik, unlimited_tension %s, unlimited_ammo %s, regen_skill %d%%/detik, regen_ammo %d%%/detik, regen_cooldown %d%%/detik\n", dsw_cheat_lp, dsw_cheat_bp,
             dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false", dsw_cheat_skill, dsw_cheat_regen_ammo, dsw_cheat_cooldown);
 }

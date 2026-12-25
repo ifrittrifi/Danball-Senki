@@ -10,7 +10,12 @@
  *   jurus     : medan bit di +236 rekaman karakter
  *   karakter  : 43 rekaman 260 byte mulai state+4516; +234 bit 2 = di daftar party,
  *               +235 = nomor LBX-nya. 0..24 adalah partner.
- *   LBX       : 81 rekaman 200 byte mulai state+0x10F5C; +1 bit 5 = dimiliki. */
+ *   LBX       : 81 rekaman 200 byte mulai state+0x10F5C; +1 bit 5 = dimiliki,
+ *               +1 bit 3-4 = ukuran core box (1 = S, 2 = M, 3 = L).
+ *   penguasaan: rekaman karakter +12 + 8*jenis (7 jenis): u32 exp, +4 s16 level (maks 25).
+ *               tabel *(0x08C38840), jumlah *(0x08C38844): {s8 jenis, s8 level, u16 exp,
+ *               u32 jurus yang dipelajari (-1 = tidak ada)}. Nomor bit jurus = urutan id di
+ *               0x08BE8386 (174 u16). */
 #include <stdint.h>
 #include <string.h>
 #include "psprecomp/mem.h"
@@ -140,6 +145,60 @@ int dsw_unlock_parts(void) {
             psp_write32(at + 28, 0x00000FFFu);
             added++;
         }
+    }
+    return added;
+}
+
+/* Jurus yang didapat dari level penguasaan ikut dipelajari, seperti saat naik level. */
+static void learn_mastery_skill(uint32_t chara, uint32_t skill) {
+    for (uint32_t i = 0; i < 174; i++) {
+        if (psp_read16(0x08BE8386u + 2 * i) != skill) continue;
+        const uint32_t at = chara + 236 + (i >> 3);
+        psp_write8(at, psp_read8(at) | (uint8_t)(1u << (i & 7)));
+        return;
+    }
+}
+
+int dsw_max_mastery(void) {
+    const uint32_t state = psp_read32(0x08C38DE8u);
+    const uint32_t tab = psp_read32(0x08C38840u), n = psp_read32(0x08C38844u);
+    if (!ram_ptr(state) || !ram_ptr(tab) || n == 0 || n > 1000) return 0;
+    if (!(psp_read8(state + 4516 + 234) & 4)) return 0;
+    int top[7] = {0};
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t type = psp_read8(tab + 8 * i);
+        const int level = (int8_t)psp_read8(tab + 8 * i + 1);
+        if (type < 7 && level > top[type]) top[type] = level;
+    }
+    int added = 0;
+    for (uint32_t c = 0; c < 25; c++) {
+        const uint32_t chara = state + 4516 + 260 * c;
+        for (uint32_t type = 0; type < 7; type++) {
+            const uint32_t at = chara + 12 + 8 * type;
+            if (!top[type] || (int16_t)psp_read16(at + 4) >= top[type]) continue;
+            psp_write32(at, 0);
+            psp_write16(at + 4, (uint16_t)top[type]);
+            for (uint32_t i = 0; i < n; i++) {
+                const uint32_t skill = psp_read32(tab + 8 * i + 4);
+                if (psp_read8(tab + 8 * i) == type && skill != 0xFFFFFFFFu) learn_mastery_skill(chara, skill);
+            }
+            added++;
+        }
+    }
+    return added;
+}
+
+int dsw_unlock_core_slots(void) {
+    const uint32_t state = psp_read32(0x08C38DE8u);
+    if (!ram_ptr(state) || !ram_ptr(psp_read32(0x08C38CD8u))) return 0;
+    if (!(psp_read8(state + 4516 + 234) & 4)) return 0;
+    int added = 0;
+    for (uint32_t i = 0; i < 81; i++) {
+        const uint32_t at = state + 0x10F5Cu + 200 * i + 1;
+        const uint8_t flags = psp_read8(at);
+        if (!(flags & 0x20) || (flags & 0x18) == 0x18) continue;
+        psp_write8(at, flags | 0x18);
+        added++;
     }
     return added;
 }

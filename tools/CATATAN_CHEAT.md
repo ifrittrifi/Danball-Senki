@@ -51,6 +51,15 @@ frame ini). Persen = bagian bar penuh yang ditambahkan tiap detik di atas pemuli
 Memakai jurus di simulasi: pedang, dekati musuh yang dikunci sampai tanda larangan merah hilang,
 tekan R lalu tombol muka. Kode 3 dari 08CA51B0 = C Gauge kurang, 2 = senjata tidak cocok.
 
+## `money`, `exp_multiplier`, `max_all_weapon_mastery`, `unlock_all_slot_core`
+- money: angka = uang ditahan sebesar itu; `false` = mati.
+- exp_multiplier: EXP karakter (08834E64) dan EXP senjata (08835030) di EBOOT utama dikali angka
+  (pola yang sama dengan kode CWCheat publik v1.01). Belum diuji lewat kemenangan battle.
+- max_all_weapon_mastery: rekaman karakter +12+8*jenis (u32 exp, +4 s16 level), 7 jenis, maks 25;
+  jurus dari level ikut dipelajari. Diuji di PC (level 25 di memori).
+- unlock_all_slot_core: rekaman LBX +1 bit 3-4 = ukuran core box (3 = L). Diuji di PC: layar Core
+  Custom menampilkan L, slot 50 menjadi 78. Hanya LBX yang sudah dimiliki.
+
 ## Toko (`unlock_all_in_shop`) dan urutan part (`all_parts_in_inventory`)
 Toko: 0x170A pasangan {0, penanda} mulai state+0x19E32; di save uji 645 sudah terbuka.
 Belum dilihat di layar toko.

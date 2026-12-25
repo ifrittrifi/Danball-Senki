@@ -64,7 +64,7 @@ int psp_vblank_telat(void) {
 /* Saklar cheat (cheat.ini). Dipakai baris yang disisipkan switch/cheat_patches.cmake
  * ke salinan hasil terjemahan overlay battle. */
 int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill,
-    dsw_cheat_regen_ammo, dsw_cheat_cooldown;
+    dsw_cheat_regen_ammo, dsw_cheat_cooldown, dsw_cheat_exp;
 
 static uint64_t now_ms(void) {
     struct timespec t;
@@ -96,6 +96,13 @@ void dsw_regen(uint32_t cur, uint32_t max, int rate) {
     const float m = max ? psp_read_f32(max) : (float)(int16_t)psp_read16(psp_read32(0x08C38D58u) + 20);
     const float add = m * (float)rate / 100.0f;
     if ((max ? v > 0.0f : v >= 0.0f) && v < m)   /* gauge kosong tetap diisi */ psp_write_f32(cur, v + add < m ? v + add : m);
+}
+
+/* exp_multiplier: EXP yang baru didapat dikali; batasnya EXP maksimum game. */
+uint32_t dsw_exp_kali(uint32_t gain) {
+    if ((int32_t)gain <= 0 || dsw_cheat_exp < 2) return gain;
+    const uint64_t v = (uint64_t)gain * (uint32_t)dsw_cheat_exp;
+    return v > 9999999u ? 9999999u : (uint32_t)v;
 }
 
 /* Unit yang sedang ditampilkan HUD (dikendalikan pemain). */
