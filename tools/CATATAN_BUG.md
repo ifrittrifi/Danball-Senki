@@ -241,3 +241,12 @@ game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).
   selain itu target (ZL/ZR). Diuji di simulasi PC, belum di Switch.
 - Selama Y ditahan, game hanya melayani L/R dan memaksa mode 0. Hook menyembunyikan bit Y dari
   menu itu saja saat target/kamera dipakai tanpa L/R, sehingga charge tetap jalan (diuji di PC).
+
+## Save di NPC robot macet di "Now Loading" (2026-12-26)
+- Sebab: sceKernelVolatileMemTryLock (0xA14F40B2) belum ada. Game meminjam memori volatile
+  (0x08400000) untuk layar "Now Loading" saat menyimpan dan mencoba terus sampai berhasil.
+  File save sendiri sudah tertulis. Tanda di log: "unimplemented firmware call 0xA14F40B2".
+- Perbaikan (misc.c): daftarkan TryLock, PowerLock, PowerUnlock; kembalikan saveName pilihan
+  pada mode list. hooks.c: penjaga free() menerima alamat mulai 0x08400000, supaya blok di
+  memori volatile tidak dianggap palsu lalu bocor.
+- Diuji di simulasi PC (simpan, keluar menu, jalan, muat ulang). Belum di Switch.

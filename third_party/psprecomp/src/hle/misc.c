@@ -515,6 +515,13 @@ static void hle_SavedataInitStart(void) {
         result = sd_sizes(p); break;
     default: break;                                   /* nothing to do: report success */
     }
+    /* A list request: the firmware hands the chosen entry back in saveName, and
+     * the game keeps it for what follows. */
+    if ((mode == 4 || mode == 5) && result == 0 && !psp_read8(p + SD_SAVENAME)) {
+        const uint32_t list = psp_read32(p + SD_NAMELIST);
+        if (list)
+            for (int i = 0; i < 20; i++) psp_write8(p + SD_SAVENAME + i, psp_read8(list + i));
+    }
     static int logged;
     if (logged++ < 64) {
         char dir[768];
@@ -724,6 +731,11 @@ void psp_misc_register(void) {
     psp_hle_register(0x617F3FE6, "sceDmac", "sceDmacMemcpy",                    hle_DmacMemcpy);
     psp_hle_register(0x3E0271D3, "sceSuspendForUser", "sceKernelVolatileMemLock",   hle_VolatileMemLock);
     psp_hle_register(0xA569E425, "sceSuspendForUser", "sceKernelVolatileMemUnlock", hle_ok);
+    /* The game takes this region around a save and retries until it gets it:
+     * unimplemented, "Now Loading" never ends. */
+    psp_hle_register(0xA14F40B2, "sceSuspendForUser", "sceKernelVolatileMemTryLock", hle_VolatileMemLock);
+    psp_hle_register(0xEADB1BD7, "sceSuspendForUser", "sceKernelPowerLock",   hle_ok);
+    psp_hle_register(0x3AEE7261, "sceSuspendForUser", "sceKernelPowerUnlock", hle_ok);
     psp_hle_register(0x3EE30821, "UtilsForUser", "sceKernelDcacheWritebackRange",   hle_CacheOp);
     psp_hle_register(0xBFA98062, "UtilsForUser", "sceKernelDcacheInvalidateRange",  hle_CacheOp);
     psp_hle_register(0x920F104A, "UtilsForUser", "sceKernelIcacheInvalidateAll",    hle_CacheOp);

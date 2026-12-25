@@ -29,7 +29,8 @@ void (*psp_hook_movie_play)(void) = movie_skip;
  * sini; "header"-nya adalah isi blok tetangga, dan kalau byte +25 kebetulan bukan nol, blok
  * palsu itu masuk daftar kosong heap (crash/macet belakangan). Blok heap asli selalu
  * bertanda AA55 di +26 dan menyimpan alamat heapnya di +20; selain itu jangan disentuh. */
-static int in_ram(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u && !(a & 3u); }
+/* Mulai 0x08400000: memori volatile dipinjam game sekitar penyimpanan. */
+static int in_ram(uint32_t a) { return a >= 0x08400000u && a < 0x0A000000u && !(a & 3u); }
 
 int dsw_free_ok(void) {
     const uint32_t heap = psp_cpu.r[PSP_REG_A0], node = psp_cpu.r[PSP_REG_A0 + 1];
