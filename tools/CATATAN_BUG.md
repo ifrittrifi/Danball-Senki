@@ -211,3 +211,9 @@ diganti yang terpanjang: heap utuh. Teks Seeker Board (1109 dan 13010) tetap asl
 - Perbaikan: tiap sumbu = 128 ± (64 + |komponen arah| * m); m = 63 lari, 39 jalan.
 - Sisa (kode game): arah dekat sumbu masih menempel ke sumbu, sekitar 10 derajat saat lari, 22 saat jalan.
 - Diuji di simulasi PC, belum di Switch.
+
+## Optimasi kompilasi (2026-12-25)
+- Kode game dan runtime `-O2`; render, ge, render_vk, vfpu, sascore `-O3` (switch/CMakeLists.txt).
+- Diuji di PC (boot, muat save, field). Harness harus memasang hook dan cheat_patches, kalau tidak macet di video.
+- Sekali dari 14 jalan (runtime semua -O3) ada panggilan ke alamat sampah saat memuat; tidak terulang di 8 jalan
+  konfigurasi akhir. Belum diketahui penyebabnya. Bila di Switch muncul crash baru, coba kembali ke -O1.

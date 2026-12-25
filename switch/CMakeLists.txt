@@ -22,7 +22,8 @@ set_target_properties(Danball-Senki PROPERTIES C_STANDARD 11 C_EXTENSIONS ON LIN
 target_include_directories(Danball-Senki PRIVATE ${ROOT}/game ${P}/include ${ROOT}/generated ${ROOT}/generated/ovl)
 target_compile_definitions(Danball-Senki PRIVATE __SWITCH__ _GNU_SOURCE PSP_MEM_FAST)
 # -foptimize-sibling-calls: lompatan antar fungsi hasil terjemahan tidak boleh menumpuk stack.
-target_compile_options(Danball-Senki PRIVATE -O1 -g0 -w -ffp-contract=off -fno-strict-aliasing -fwrapv
+# -O2 untuk semua, termasuk kode game hasil terjemahan; yang paling berat -O3 (di bawah).
+target_compile_options(Danball-Senki PRIVATE -O2 -g0 -w -ffp-contract=off -fno-strict-aliasing -fwrapv
     -foptimize-sibling-calls -fno-var-tracking "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/nx_compat.h")
 # Cutscene: dekoder H.264 dan ATRAC3+ dari FFmpeg (paket switch-ffmpeg).
 find_package(PkgConfig REQUIRED)
@@ -40,4 +41,5 @@ nx_create_nro(Danball-Senki NACP dsw.nacp ICON ${CMAKE_CURRENT_LIST_DIR}/icon.jp
 # Penggambar berjalan per piksel di CPU: -O3 (~3x lebih cepat daripada -O1).
 set_source_files_properties(${P}/src/render.c ${P}/src/ge_xform.c PROPERTIES COMPILE_OPTIONS -O3)
 set_source_files_properties(video.c psmf.c sharpen.c unlock.c PROPERTIES COMPILE_OPTIONS -O3)
-set_source_files_properties(${P}/src/render_vk.c ${P}/src/hle/ge.c PROPERTIES COMPILE_OPTIONS -O2)
+# Daftar gambar, Vulkan, matematika 3D (VFPU), dan pencampur suara.
+set_source_files_properties(${P}/src/render_vk.c ${P}/src/hle/ge.c ${P}/src/vfpu.c ${P}/src/hle/sascore.c PROPERTIES COMPILE_OPTIONS -O3)
