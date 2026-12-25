@@ -346,9 +346,9 @@ static void quit_game(void) {
 }
 
 /* Tombol Switch -> bit sceCtrl. Posisi tombol sama dengan PSP: A=lingkaran (OK di game
- * Jepang), B=silang, X=segitiga, Y=kotak. Stik kiri = analog. Stik kanan kiri/kanan =
- * tombol arah kiri/kanan (ganti target / geser kamera di battle), tekan stik kanan =
- * SELECT (ganti sudut kamera). PSP tidak punya stik kanan, jadi hanya bisa lewat tombol. */
+ * Jepang), B=silang, X=segitiga, Y=kotak. Stik kiri = analog. ZL/ZR = tombol arah
+ * kiri/kanan (ganti target di battle), tekan stik kanan = SELECT (ganti sudut kamera).
+ * PSP tidak punya ZL/ZR maupun stik kanan, jadi hanya bisa lewat tombol. */
 
 /* Arah gerak di game halus 360 derajat, tetapi tiap sumbu analog punya zona mati
  * sendiri (64 satuan dari tengah) yang dibuang dulu. Kalau nilai stik diteruskan apa
@@ -388,9 +388,8 @@ static void feed_pad(void) {
     uint32_t bits = 0;
     for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
         if (held & map[i].nx) bits |= map[i].psp;
-    const HidAnalogStickState cam = padGetStickPos(&g_pad, 1);
-    if (cam.x < -16000) bits |= 0x0080;
-    if (cam.x >  16000) bits |= 0x0020;
+    if (held & HidNpadButton_ZL) bits |= 0x0080;
+    if (held & HidNpadButton_ZR) bits |= 0x0020;
     if (held & HidNpadButton_StickR) bits |= 0x0001;
 
     const HidAnalogStickState s = padGetStickPos(&g_pad, 0);

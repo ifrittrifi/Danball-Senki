@@ -34,7 +34,7 @@ dibuat rasterizer CPU yang sederhana, lalu ditampilkan lewat Vulkan.
 - Layar biru tua: game belum memilih framebuffer.
 - Layar merah tua: game berhenti (lihat `Danball-Senki.log`).
 - Keluar: tekan **+** dan **-** bersamaan.
-- Tombol: A = lingkaran, B = silang, X = segitiga, Y = kotak, stik kiri = analog.
+- Tombol: A = lingkaran, B = silang, X = segitiga, Y = kotak, stik kiri = analog, ZL/ZR = ganti target (arah kiri/kanan).
 
 Status di uji PC: game berjalan terus 60 frame per detik virtual, tetapi layarnya masih hitam.
 Belum ada berkas game yang dibuka.
