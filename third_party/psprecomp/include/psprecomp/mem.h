@@ -34,7 +34,9 @@ extern "C" {
 #define PSP_VRAM_BASE       0x04000000u
 #define PSP_VRAM_SIZE       0x00200000u  /* 2 MB */
 #define PSP_RAM_BASE        0x08000000u
-#define PSP_RAM_SIZE        0x02000000u  /* 32 MB */
+/* 4 MB di atas 32 MB milik PSP asli: game membatasi heap utamanya 18 MB, tetapi dengan 32 MB
+ * hanya kebagian 14,9 MB dan habis di pertarungan ramai (macet). */
+#define PSP_RAM_SIZE        0x02400000u
 
 typedef struct {
     uint8_t *ram;        /* PSP_RAM_SIZE bytes */

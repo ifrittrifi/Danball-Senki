@@ -30,7 +30,7 @@ void (*psp_hook_movie_play)(void) = movie_skip;
  * palsu itu masuk daftar kosong heap (crash/macet belakangan). Blok heap asli selalu
  * bertanda AA55 di +26 dan menyimpan alamat heapnya di +20; selain itu jangan disentuh. */
 /* Mulai 0x08400000: memori volatile dipinjam game sekitar penyimpanan. */
-static int in_ram(uint32_t a) { return a >= 0x08400000u && a < 0x0A000000u && !(a & 3u); }
+static int in_ram(uint32_t a) { return a >= 0x08400000u && a < PSP_RAM_BASE + PSP_RAM_SIZE && !(a & 3u); }
 
 int dsw_free_ok(void) {
     const uint32_t heap = psp_cpu.r[PSP_REG_A0], node = psp_cpu.r[PSP_REG_A0 + 1];

@@ -129,6 +129,9 @@ static struct {
     int in_pass, cur_t, cur_d;
     VkPipeline bound;
     int state_ok;                 /* last_* sama dengan isi command buffer */
+    uint32_t pend;                /* verteks yang belum digambar; digabung selama keadaannya sama */
+    size_t pend_end;              /* ujungnya di buffer verteks */
+    unsigned merged;              /* gambar yang tergabung sejak dicatat terakhir */
     VkRect2D last_sc;
     float last_constant[4];
     push last_pc;
@@ -231,8 +234,14 @@ static void begin(void) {
     barrier();                    /* after whatever the queue still runs */
 }
 
+static void flush_draw(void) {
+    if (g.pend) vkCmdDraw_(g.cmd[g.frame], g.pend, 1, 0, 0);
+    g.pend = 0;
+}
+
 static void end_pass(void) {
     if (!g.in_pass) return;
+    flush_draw();
     vkCmdEndRenderPass_(g.cmd[g.frame]);
     g.in_pass = 0;
     barrier();
@@ -757,6 +766,12 @@ unsigned psp_vk_filter_hits(void) {
     return n;
 }
 
+unsigned psp_vk_merged(void) {
+    const unsigned n = g.merged;
+    g.merged = 0;
+    return n;
+}
+
 static uint64_t texture_hash(const uint32_t *px, size_t n) {
     uint64_t h = 0x9E3779B97F4A7C15ull ^ n;
     for (size_t i = 0; i < n; i++) h = (h ^ px[i]) * 0x100000001B3ull;
@@ -1089,15 +1104,27 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
     VkCommandBuffer cmd = g.cmd[g.frame];
     const VkPipeline p = pipeline(key);
     if (!p) return;
+    const int sx0 = clampi(x0 * k, 0, tg->color.w), sy0 = clampi(y0 * k, 0, tg->color.h);
+    const int sx1 = clampi((x1 + 1) * k, sx0, tg->color.w), sy1 = clampi((y1 + 1) * k, sy0, tg->color.h);
+    VkRect2D sc = { { sx0, sy0 }, { (uint32_t)(sx1 - sx0), (uint32_t)(sy1 - sy0) } };
+    /* Keadaan sama persis dan verteksnya menyambung: cukup perpanjang gambar sebelumnya
+     * (urutannya tidak berubah). */
+    if (g.pend && g.state_ok && !alpha_pass && off == g.pend_end && p == g.bound && set == g.bound_set &&
+        st_set == g.bound_st && !memcmp(&sc, &g.last_sc, sizeof sc) &&
+        !memcmp(constant, g.last_constant, sizeof constant) && !memcmp(&pc, &g.last_pc, sizeof pc)) {
+        g.pend += (uint32_t)n;
+        g.pend_end += (size_t)n * sizeof *out;
+        g.merged++;
+        tg->drawn = 1;
+        return;
+    }
+    flush_draw();
     if (p != g.bound) { vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p); g.bound = p; }
     if (set != g.bound_set || st_set != g.bound_st) {
         const VkDescriptorSet both[2] = { set, st_set };
         vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 2, both, 0, NULL);
         g.bound_set = set; g.bound_st = st_set;
     }
-    const int sx0 = clampi(x0 * k, 0, tg->color.w), sy0 = clampi(y0 * k, 0, tg->color.h);
-    const int sx1 = clampi((x1 + 1) * k, sx0, tg->color.w), sy1 = clampi((y1 + 1) * k, sy0, tg->color.h);
-    VkRect2D sc = { { sx0, sy0 }, { (uint32_t)(sx1 - sx0), (uint32_t)(sy1 - sy0) } };
     /* Ribuan gambar per frame memakai keadaan yang sama: kirim hanya bila berubah. */
     if (!g.state_ok || memcmp(&sc, &g.last_sc, sizeof sc)) {
         vkCmdSetScissor_(cmd, 0, 1, &sc);
@@ -1129,7 +1156,11 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
                                 0, sizeof pc, &pc);
         }
     }
-    vkCmdDraw_(cmd, (uint32_t)n, 1, 0, 0);
+    if (alpha_pass) vkCmdDraw_(cmd, (uint32_t)n, 1, 0, 0);
+    else {
+        g.pend = (uint32_t)n;
+        g.pend_end = off + (size_t)n * sizeof *out;
+    }
     tg->drawn = 1;
 }
 

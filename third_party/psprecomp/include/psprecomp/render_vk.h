@@ -32,6 +32,7 @@ void psp_vk_set_texture_scale(int scale);
 void psp_vk_filter_stats(unsigned *count, unsigned *ms);
 extern volatile int psp_vk_waiting;    /* 1 selagi menunggu GPU */
 unsigned psp_vk_filter_hits(void);     /* tekstur yang diambil dari simpanan hasil filter */
+unsigned psp_vk_merged(void);          /* gambar yang digabung dengan gambar sebelumnya */
 unsigned psp_vk_wait_ms(void);         /* total waktu menunggu GPU sejak panggilan terakhir */
 /* Pipelines compiled so far: when it grows, the cache is worth saving. */
 int  psp_vk_pipelines(void);

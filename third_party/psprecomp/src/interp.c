@@ -142,7 +142,7 @@ static int plain(uint32_t in) {
 
 static int in_ram(uint32_t a) {
     const uint32_t p = a & 0x1FFFFFFFu;
-    return !(a & 3) && p >= 0x08800000u && p < 0x0A000000u;
+    return !(a & 3) && p >= 0x08800000u && p < PSP_RAM_BASE + PSP_RAM_SIZE;
 }
 
 int psp_interp(uint32_t addr) {

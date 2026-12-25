@@ -38,7 +38,7 @@ static uint8_t *range(uint32_t addr, uint32_t len) {
         uint32_t off = a & (PSP_VRAM_SIZE - 1);
         return off + len <= PSP_VRAM_SIZE ? (uint8_t *)psp_mem_ptr(PSP_VRAM_BASE + off, len) : NULL;
     }
-    if (a >= 0x08000000u && a + len <= 0x0A000000u && a + len >= a) return (uint8_t *)psp_mem_ptr(a, len);
+    if (a >= 0x08000000u && a + len <= PSP_RAM_BASE + PSP_RAM_SIZE && a + len >= a) return (uint8_t *)psp_mem_ptr(a, len);
     return NULL;
 }
 

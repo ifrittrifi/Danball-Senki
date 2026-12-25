@@ -250,3 +250,17 @@ game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).
   pada mode list. hooks.c: penjaga free() menerima alamat mulai 0x08400000, supaya blok di
   memori volatile tidak dianggap palsu lalu bocor.
 - Diuji di simulasi PC (simpan, keluar menu, jalan, muat ulang). Belum di Switch.
+
+## Macet di pertarungan ramai: memori game penuh (2026-12-26)
+- Gejala: "MACET ... ra 0893F748"; heap utama sisa ~40 KB. Satu daftar bagian animasi gagal dibuat
+  lengkap (tidak melingkar), lalu putaran di 0893FDA0 dkk. berjalan tanpa akhir.
+- Kode game menghitung heap = sisa memori - 0x24A730, paling besar 0x1200000 (18 MB). Dengan
+  RAM 32 MB hanya dapat 14,9 MB. PSP_RAM_SIZE sekarang 36 MB sehingga heap 18 MB penuh
+  (diuji di PC: pertarungan jalan). Belum diuji di Switch.
+- Log tiap 5 detik: "memori game: terpakai .. sisa ..". Bila sisa terus turun antar pertarungan,
+  ada kebocoran yang harus dicari. dump/macet.bin sekarang 38 MB.
+
+## Penggabungan gambar di Vulkan (2026-12-26)
+- render_vk.c: gambar beruntun dengan pipeline, tekstur, scissor, dan konstanta yang sama
+  digabung jadi satu vkCmdDraw. Jumlahnya di log: "gambar digabung". Belum diuji di Switch;
+  bila gambar rusak atau urutannya salah, periksa flush_draw dulu.

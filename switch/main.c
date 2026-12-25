@@ -260,6 +260,23 @@ unsigned psp_ge_list_ms(void);
 static u64 present_ns;             /* waktu di vkp_present */
 
 /* Satu baris tiap ~5 detik: berapa frame per detik yang benar-benar tampil. */
+/* Sisa heap utama game (penunjuknya di 08C3AE4C: +12 awal, +16 ukuran; tiap blok terpakai
+ * bertanda AA55 di +26, +25 = 1, +20 = heapnya). Kalau habis, game macet. */
+static void log_game_heap(void) {
+    const uint32_t heap = psp_read32(0x08C3AE4Cu);
+    const uint32_t end_ram = PSP_RAM_BASE + PSP_RAM_SIZE;
+    if (heap < 0x08800000u || heap >= end_ram - 32 || (heap & 3u)) return;
+    const uint32_t start = psp_read32(heap + 12), size = psp_read32(heap + 16);
+    if (start < 0x08800000u || size > end_ram - start) return;
+    uint32_t used = 0;
+    for (uint32_t h = start & ~15u; h + 32 <= start + size; h += 16)
+        if (psp_read16(h + 26) == 0xAA55u && psp_read32(h + 20) == heap && psp_read8(h + 25) == 1)
+            used += psp_read32(h);
+    if (used <= size)
+        fprintf(stderr, "memori game: terpakai %u KB, sisa %u KB dari %u KB\n", used >> 10, (size - used) >> 10,
+                size >> 10);
+}
+
 static void log_speed(void) {
     static u64 since;
     static unsigned frames, fresh, gap_ms;
@@ -288,7 +305,9 @@ static void log_speed(void) {
         fprintf(stderr, "beban: dari %u ms, daftar gambar %u ms, tunggu GPU %u ms, tampilkan %u ms\n",
                 (unsigned)ms, psp_ge_list_ms(), vkp_gpu() ? psp_vk_wait_ms() : 0u,
                 (unsigned)(present_ns / 1000000u));
-        if (vkp_gpu()) fprintf(stderr, "beban: filter dari simpanan %u kali\n", psp_vk_filter_hits());
+        if (vkp_gpu()) fprintf(stderr, "beban: filter dari simpanan %u kali, gambar digabung %u\n", psp_vk_filter_hits(),
+                               psp_vk_merged());
+        log_game_heap();
         unsigned read_ms, read_kb;
         psp_io_read_stats(&read_ms, &read_kb);
         fprintf(stderr, "beban: baca SD %u KB dalam %u ms, detik ke-%u\n", read_kb, read_ms,
@@ -457,7 +476,7 @@ static void crash_report(uint32_t addr) {
             addr, r[PSP_REG_RA], r[PSP_REG_A0], r[PSP_REG_A1], r[PSP_REG_A2], r[PSP_REG_A3], r[PSP_REG_V0]);
     fprintf(stderr, "  s0 %08X s1 %08X s2 %08X s3 %08X sp %08X\n  tumpukan:",
             r[PSP_REG_S0], r[PSP_REG_S1], r[PSP_REG_S2], r[PSP_REG_S3], sp);
-    for (uint32_t i = 0, n = 0; i < 256 && n < 24 && sp + i * 4 < 0x0A000000u; i++) {
+    for (uint32_t i = 0, n = 0; i < 256 && n < 24 && sp + i * 4 < PSP_RAM_BASE + PSP_RAM_SIZE; i++) {
         const uint32_t w = psp_read32(sp + i * 4);
         if (w >= 0x08804000u && w < 0x08E00000u && !(w & 3)) { fprintf(stderr, " %08X", w); n++; }
     }
