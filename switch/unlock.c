@@ -6,6 +6,7 @@
  *               u16 id (digit terakhir = jenis), u16 id dasar, +8 u16 nama.
  *   part inti : state+478,  {jumlah, penanda} x *(0x08C38CFC)
  *   senjata   : state+1278, {jumlah, penanda} x *(0x08C38CEC)
+ *   toko      : 0x170A x {0, penanda} mulai state+0x19E32
  *   jurus     : medan bit di +236 rekaman karakter
  *   karakter  : 43 rekaman 260 byte mulai state+4516; +234 bit 2 = di daftar party,
  *               +235 = nomor LBX-nya. 0..24 adalah partner.
@@ -82,6 +83,15 @@ int dsw_unlock_parts(void) {
 
     int added = give_counts(state + 478, psp_read32(0x08C38CFCu), 400) +
                 give_counts(state + 1278, psp_read32(0x08C38CECu), 1575);
+
+    /* Daftar toko: 0x170A pasangan {0, penanda} mulai state+0x19E32 (sama dengan kode
+     * CWCheat "Catalog All" v1.00). */
+    for (uint32_t i = 0; i < 0x170Au; i++) {
+        const uint32_t at = state + 0x19E32u + 2u * i + 1u;
+        if (psp_read8(at) & 1) continue;
+        psp_write8(at, psp_read8(at) | 1);
+        added++;
+    }
 
     static uint32_t pick[65536];            /* nama -> id yang diberikan */
     static uint8_t have[65536];

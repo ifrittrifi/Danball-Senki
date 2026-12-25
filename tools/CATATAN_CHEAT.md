@@ -37,3 +37,12 @@ Belum diuji di battle.
 
 Isi ulang (cooldown) jurus: tempatnya belum ditemukan lewat pembacaan kode. Butuh
 tiga dump battle (L+R+Minus): sebelum jurus, saat sedang isi ulang, sesudah selesai.
+
+## Toko dan urutan part (`unlock_all_parts`)
+Toko: 0x170A pasangan {0, penanda} mulai state+0x19E32; di save uji 645 sudah terbuka.
+Belum dilihat di layar toko.
+
+Belum: memasukkan part ber-stat tertinggi lebih dulu (inventaris 255 per jenis). Nilai
+LP/DF tidak ada langsung di tabel master 44 byte; sumbernya belum ditemukan. Sampel
+kepala dari layar customize (save uji): Joker LP138 DF28, G-Rex 159/22, XF-05 92/13,
+ZX3 109/18.
