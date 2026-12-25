@@ -76,12 +76,6 @@ static uint64_t now_ms(void) {
  * Dipanggil dari kode HUD battle tiap kali digambar. Jeda panjang (battle baru,
  * dialog) memulai hitungan dari awal. Yang sudah habis (<= 0) tidak dihidupkan lagi. */
 void dsw_regen(uint32_t cur, uint32_t max, int rate) {
-    if (rate < 0) {
-        /* C Gauge: maksimumnya ada di tabel konstanta game, bukan di unit. */
-        const int16_t penuh = (int16_t)psp_read16(psp_read32(0x08C38D58u) + 20);
-        if (penuh > 0) psp_write_f32(cur, (float)penuh);
-        return;
-    }
     static struct { uint32_t addr; uint64_t tick, seen; } slot[8];
     static unsigned next;
     const uint64_t now = now_ms();
@@ -96,7 +90,9 @@ void dsw_regen(uint32_t cur, uint32_t max, int rate) {
     slot[i].seen = now;
     if (now - slot[i].tick < 1000) return;
     slot[i].tick += 1000;
-    const float v = psp_read_f32(cur), m = psp_read_f32(max);
+    /* max = 0: C Gauge (jurus), maksimumnya di tabel konstanta game, bukan di unit. */
+    const float v = psp_read_f32(cur);
+    const float m = max ? psp_read_f32(max) : (float)(int16_t)psp_read16(psp_read32(0x08C38D58u) + 20);
     const float add = m * (float)rate / 100.0f;
-    if (v > 0.0f && v < m) psp_write_f32(cur, v + add < m ? v + add : m);
+    if ((max ? v > 0.0f : v >= 0.0f) && v < m)   /* gauge kosong tetap diisi */ psp_write_f32(cur, v + add < m ? v + add : m);
 }

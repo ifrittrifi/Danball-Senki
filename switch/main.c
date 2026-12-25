@@ -132,6 +132,7 @@ static void load_cheats(void) {
         while (fgets(line, sizeof line, f)) {
             if (sscanf(line, " regen_health = %d", &v) == 1) dsw_cheat_lp = persen(v);
             if (sscanf(line, " regen_battery = %d", &v) == 1) dsw_cheat_bp = persen(v);
+            if (sscanf(line, " regen_skill = %d", &v) == 1) dsw_cheat_skill = persen(v);
             char word[8];
             if (sscanf(line, " money = %d", &v) == 1) cheat_money = v;
             if (sscanf(line, " all_parts_in_inventory = %7s", word) == 1) cheat_unlock = is_true(word);
@@ -140,7 +141,6 @@ static void load_cheats(void) {
             if (sscanf(line, " unlock_all_partners = %7s", word) == 1) cheat_partners = is_true(word);
             if (sscanf(line, " unlimited_tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
             if (sscanf(line, " unlimited_ammo = %7s", word) == 1) dsw_cheat_ammo = is_true(word);
-            if (sscanf(line, " unlimited_skill = %7s", word) == 1) dsw_cheat_skill = is_true(word);
         }
         fclose(f);
     } else if ((f = fopen(DIR "cheat.ini", "w")) != NULL) {
@@ -154,22 +154,21 @@ static void load_cheats(void) {
               "# unlock_all_skills: semua partner menguasai semua jurus. unlock_all_partners: 25 partner beserta LBX-nya.\n"
               "unlock_all_skills=false\n"
               "unlock_all_partners=false\n"
-              "# regen_health, regen_battery: persen dari nilai maksimum yang pulih tiap detik (pemain), 0-100.\n"
+              "# regen_health, regen_battery, regen_skill (C Gauge untuk jurus): persen dari nilai maksimum yang pulih tiap detik (pemain), 0-100.\n"
               "# Misalnya regen_health=2 = 2% dari health maksimum per detik. 0 = mati.\n"
               "regen_health=0\n"
               "regen_battery=0\n"
+              "regen_skill=0\n"
               "# unlimited_tension, unlimited_ammo: true = tidak berkurang (berlaku juga untuk musuh), false = mati.\n"
               "unlimited_tension=false\n"
-              "unlimited_ammo=false\n"
-              "# unlimited_skill: true = C Gauge pemain selalu penuh (jurus bisa dipakai terus), false = mati.\n"
-              "unlimited_skill=false\n", f);
+              "unlimited_ammo=false\n", f);
         fclose(f);
     }
     fprintf(stderr, "cheat: money %d, all_parts_in_inventory %s, unlock_all_skills %s, unlock_all_partners %s\n", cheat_money,
             cheat_unlock ? "true" : "false", cheat_skills ? "true" : "false", cheat_partners ? "true" : "false");
     fprintf(stderr, "cheat: unlock_all_in_shop %s\n", cheat_shop ? "true" : "false");
-    fprintf(stderr, "cheat: regen_health %d%%/detik, regen_battery %d%%/detik, unlimited_tension %s, unlimited_ammo %s, unlimited_skill %s\n", dsw_cheat_lp, dsw_cheat_bp,
-            dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false", dsw_cheat_skill ? "true" : "false");
+    fprintf(stderr, "cheat: regen_health %d%%/detik, regen_battery %d%%/detik, unlimited_tension %s, unlimited_ammo %s, regen_skill %d%%/detik\n", dsw_cheat_lp, dsw_cheat_bp,
+            dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false", dsw_cheat_skill);
 }
 
 /* Boost CPU menurunkan clock GPU ke minimum: hanya untuk mode CPU. */

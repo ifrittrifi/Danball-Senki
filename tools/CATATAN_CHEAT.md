@@ -30,9 +30,10 @@ Daftar yang diminta:
 
 `regen_health` / `regen_battery` di cheat.ini = persen dari nilai maksimum per detik (0-100, 0 = mati).
 
-## Jurus tanpa batas (`unlimited_skill`)
+## Regen jurus (`regen_skill`)
 C Gauge = float di unit +920 (1000 per bar), maksimum = s16 di *(0x08C38D58)+20; biaya
-jurus = bit 0-2 byte +18 tabel jurus. Ditulis penuh saat HUD pemain digambar (08D56984).
+jurus = bit 0-2 byte +18 tabel jurus. `regen_skill` = persen dari maksimum per detik (0-100, 0 = mati), dihitung saat HUD pemain
+digambar (08D56984), sama seperti regen_health; gauge kosong tetap diisi.
 Belum diuji di battle.
 
 Isi ulang (cooldown) jurus: tempatnya belum ditemukan lewat pembacaan kode. Butuh
