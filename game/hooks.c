@@ -102,7 +102,17 @@ void dsw_regen(uint32_t cur, uint32_t max, int rate) {
  * Aslinya dibalik dengan d-pad atas; di port dipilih otomatis oleh tombol yang dipakai.
  * dsw_cam_mode: 0 = biarkan game, 1 = ganti target (ZL/ZR), 2 = kamera (stik kanan). */
 int dsw_cam_mode;
-void dsw_cam_apply(uint32_t menu) { psp_write32(menu + 928, dsw_cam_mode == 2); }
+/* Selama Y (bit 0x8000) ditahan, game hanya melayani L/R dan memaksa mode 0. Kalau yang
+ * dipakai target atau kamera (tanpa L/R), bit Y disembunyikan dari menu ini saja supaya
+ * d-pad tetap diproses; charge di unit tidak terganggu. 932 bit 0 tetap dinyalakan. */
+uint32_t dsw_cam_apply(uint32_t menu, uint32_t pressed, uint32_t held) {
+    psp_write32(menu + 928, dsw_cam_mode == 2);
+    if ((held & 0x8000u) && !(pressed & 0x300u) && ((pressed & 0xCu) || dsw_cam_mode == 2)) {
+        psp_write8(menu + 932, (uint8_t)(psp_read8(menu + 932) | 1u));
+        held &= ~0x8000u;
+    }
+    return held;
+}
 
 /* exp_multiplier: EXP yang baru didapat dikali; batasnya EXP maksimum game. */
 uint32_t dsw_exp_kali(uint32_t gain) {

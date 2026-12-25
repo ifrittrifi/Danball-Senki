@@ -390,13 +390,11 @@ static void feed_pad(void) {
     for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
         if (held & map[i].nx) bits |= map[i].psp;
     /* Battle: stik kanan selalu memutar kamera, ZL/ZR selalu mengganti target. */
-    /* Sambil menahan Y, ZL/ZR jadi L/R (ganti senjata di battle). */
-    const int y = (held & HidNpadButton_Y) != 0;
-    if (held & HidNpadButton_ZL) bits |= y ? 0x0100 : 0x0080;
-    if (held & HidNpadButton_ZR) bits |= y ? 0x0200 : 0x0020;
+    if (held & HidNpadButton_ZL) bits |= 0x0080;
+    if (held & HidNpadButton_ZR) bits |= 0x0020;
     const HidAnalogStickState cam = padGetStickPos(&g_pad, 1);
     dsw_cam_mode = 1;
-    if ((cam.x < -16000 || cam.x > 16000) && !(held & HidNpadButton_Y)) {
+    if (cam.x < -16000 || cam.x > 16000) {
         dsw_cam_mode = 2;
         bits &= ~0x00A0u;
         bits |= cam.x < 0 ? 0x0080 : 0x0020;

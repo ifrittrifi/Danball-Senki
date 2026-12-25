@@ -239,3 +239,5 @@ game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).
 - Menu battle (vtable 08CB0478) +928: 0 = d-pad kiri/kanan ganti target, 1 = putar kamera;
   d-pad atas membaliknya (kode 08CA8958). Hook di 08CA8868 memilih mode: stik kanan = kamera,
   selain itu target (ZL/ZR). Diuji di simulasi PC, belum di Switch.
+- Selama Y ditahan, game hanya melayani L/R dan memaksa mode 0. Hook menyembunyikan bit Y dari
+  menu itu saja saat target/kamera dipakai tanpa L/R, sehingga charge tetap jalan (diuji di PC).
