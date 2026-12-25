@@ -67,7 +67,6 @@ filter_tekstur=2
 video=1
 penajaman_video=1
 vsync=0
-boost=1
 ```
 
 Angkanya kelipatan resolusi asli PSP: `1` = 480x272, `2` = 960x544, `3` = 1440x816 (bawaan), `4` = 1920x1088. Makin besar makin berat.
@@ -82,6 +81,5 @@ Nilai di `config.ini` yang sudah ada tidak diubah oleh versi baru; edit sendiri 
 
 `penajaman_video=1` (bawaan): video diperbesar ke 960x544 lalu garis tepinya dipertegas. `0`: apa adanya. Waktu per frame tercatat di log.
 
-`boost` hanya berlaku bila GPU gagal dipakai: menaikkan CPU ke 1,78 GHz (sistem menurunkan clock GPU sebagai gantinya).
 
 L + R + Minus menyimpan `dump.bin` (isi memori PSP, untuk mencari bug gambar). Berisi data game, jangan dibagikan ke umum.

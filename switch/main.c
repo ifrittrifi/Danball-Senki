@@ -48,11 +48,7 @@ static int g_vk;          /* Vulkan aktif (konsol teks sudah ditutup) */
 static PadState g_pad;
 
 /* config.ini di folder game; dibuat dengan nilai bawaan bila belum ada. */
-/* CPU 1,78 GHz (dari 1,02). Sistem menurunkan clock GPU sebagai gantinya; di sini
- * GPU hanya menampilkan gambar jadi, penggambarannya sendiri di CPU. */
-static void boost_off(void) { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
-
-static int g_want_boost = 1, g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
+static int g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
 
 static void load_config(void) {
     int scale = 3, texscale = 2;
@@ -63,7 +59,6 @@ static void load_config(void) {
         while (fgets(line, sizeof line, f)) {
             if (sscanf(line, " resolusi = %d", &v) == 1) scale = v;
             if (sscanf(line, " filter_tekstur = %d", &v) == 1) texscale = v;
-            if (sscanf(line, " boost = %d", &v) == 1) g_want_boost = v;
             if (sscanf(line, " video = %d", &v) == 1) g_want_video = v;
             if (sscanf(line, " vsync = %d", &v) == 1) g_want_vsync = v != 0;
             if (sscanf(line, " penajaman_video = %d", &v) == 1) g_want_sharpen = v != 0;
@@ -81,9 +76,7 @@ static void load_config(void) {
               "# penajaman_video=1: garis tepi video dipertegas. 0: apa adanya.\n"
               "penajaman_video=1\n"
               "# vsync=0: tempo diatur jam game saja. 1: tampilan menunggu layar.\n"
-              "vsync=0\n"
-              "# boost: hanya berlaku bila GPU gagal dipakai. CPU dinaikkan ke 1,78 GHz.\n"
-              "boost=1\n", f);
+              "vsync=0\n", f);
         fclose(f);
     }
     psp_render_set_scale(scale);
@@ -188,16 +181,6 @@ static void load_cheats(void) {
             cheat_mastery ? "true" : "false", cheat_core ? "true" : "false");
     fprintf(stderr, "cheat: regen_health %d%%/detik, regen_battery %d%%/detik, unlimited_tension %s, unlimited_ammo %s, regen_skill %d%%/detik, regen_ammo %d%%/detik, regen_cooldown %d%%/detik\n", dsw_cheat_lp, dsw_cheat_bp,
             dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false", dsw_cheat_skill, dsw_cheat_regen_ammo, dsw_cheat_cooldown);
-}
-
-/* Boost CPU menurunkan clock GPU ke minimum: hanya untuk mode CPU. */
-static void apply_boost(void) {
-    if (vkp_gpu()) return;
-    if (g_want_boost) {
-        const Result rc = appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad);
-        fprintf(stderr, "config: boost CPU %s (0x%x)\n", R_SUCCEEDED(rc) ? "aktif" : "gagal", (unsigned)rc);
-        if (R_SUCCEEDED(rc)) atexit(boost_off);
-    } else fprintf(stderr, "config: boost CPU mati\n");
 }
 
 /* L + R + Minus: simpan memori PSP ke dump<n>.bin untuk mencari bug gambar. Isinya
@@ -545,7 +528,6 @@ int main(void) {
         }
         g_vk = 1;
         atexit(vkp_shutdown);
-        apply_boost();
         audio_start();
         atexit(audio_stop);
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
