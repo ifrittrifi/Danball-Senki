@@ -136,7 +136,7 @@ static void load_cheats(void) {
             if (sscanf(line, " regen_battery = %d", &v) == 1) dsw_cheat_bp = persen(v);
             if (sscanf(line, " regen_skill = %d", &v) == 1) dsw_cheat_skill = persen(v);
             if (sscanf(line, " regen_ammo = %d", &v) == 1) dsw_cheat_regen_ammo = persen(v);
-            if (sscanf(line, " regen_cooldown = %d", &v) == 1) dsw_cheat_regen_cooldown = persen(v);
+            if (sscanf(line, " regen_cooldown = %d", &v) == 1) dsw_cheat_cooldown = persen(v);
             char word[8];
             if (sscanf(line, " money = %d", &v) == 1) cheat_money = v;
             if (sscanf(line, " exp_multiplier = %d", &v) == 1) dsw_cheat_exp = v < 0 ? 0 : v > 1000 ? 1000 : v;
