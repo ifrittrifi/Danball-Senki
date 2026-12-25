@@ -82,5 +82,8 @@ function(apply_cheats list_var out_dir)
     cheat_patch(s ${out_dir} 08CEF1A0 dsw_cheat_tension "psp_cpu.f[13] = psp_read_f32(r_a0 + 928)")
     # Ammo: nilai yang disimpan ke +942 dijadikan 0. Berlaku untuk semua unit.
     cheat_patch(s ${out_dir} 08D06494 dsw_cheat_ammo "r_a1 = 0")
+    # C Gauge (+920, float, 1000 per bar) unit yang HUD-nya digambar = maksimum (s16 di
+    # tabel konstanta +20), sehingga jurus bisa dipakai terus. Hanya unit pemain.
+    cheat_patch(s ${out_dir} 08D56984 dsw_cheat_skill "dsw_regen(r_s5 + 920, 0, -1)")
     set(${list_var} ${s} PARENT_SCOPE)
 endfunction()

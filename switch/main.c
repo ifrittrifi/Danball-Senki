@@ -93,7 +93,7 @@ static void load_config(void) {
 }
 
 extern void (*dsw_play_movie)(void);
-extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;
+extern int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill;
 
 /* "true" (huruf besar/kecil bebas) menyalakan; "1" dari berkas lama juga diterima. */
 static int is_true(const char *w) { return !strcasecmp(w, "true") || !strcmp(w, "1"); }
@@ -138,6 +138,7 @@ static void load_cheats(void) {
             if (sscanf(line, " unlock_all_partners = %7s", word) == 1) cheat_partners = is_true(word);
             if (sscanf(line, " unlimited_tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
             if (sscanf(line, " unlimited_ammo = %7s", word) == 1) dsw_cheat_ammo = is_true(word);
+            if (sscanf(line, " unlimited_skill = %7s", word) == 1) dsw_cheat_skill = is_true(word);
         }
         fclose(f);
     } else if ((f = fopen(DIR "cheat.ini", "w")) != NULL) {
@@ -155,13 +156,15 @@ static void load_cheats(void) {
               "regen_battery=0\n"
               "# unlimited_tension, unlimited_ammo: true = tidak berkurang (berlaku juga untuk musuh), false = mati.\n"
               "unlimited_tension=false\n"
-              "unlimited_ammo=false\n", f);
+              "unlimited_ammo=false\n"
+              "# unlimited_skill: true = C Gauge pemain selalu penuh (jurus bisa dipakai terus), false = mati.\n"
+              "unlimited_skill=false\n", f);
         fclose(f);
     }
     fprintf(stderr, "cheat: money %d, unlock_all_parts %s, unlock_all_skills %s, unlock_all_partners %s\n", cheat_money,
             cheat_unlock ? "true" : "false", cheat_skills ? "true" : "false", cheat_partners ? "true" : "false");
-    fprintf(stderr, "cheat: regen_health %d%%/detik, regen_battery %d%%/detik, unlimited_tension %s, unlimited_ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
-            dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false");
+    fprintf(stderr, "cheat: regen_health %d%%/detik, regen_battery %d%%/detik, unlimited_tension %s, unlimited_ammo %s, unlimited_skill %s\n", dsw_cheat_lp, dsw_cheat_bp,
+            dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false", dsw_cheat_skill ? "true" : "false");
 }
 
 /* Boost CPU menurunkan clock GPU ke minimum: hanya untuk mode CPU. */

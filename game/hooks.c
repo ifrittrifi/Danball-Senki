@@ -63,7 +63,7 @@ int psp_vblank_telat(void) {
 
 /* Saklar cheat (cheat.ini). Dipakai baris yang disisipkan switch/cheat_patches.cmake
  * ke salinan hasil terjemahan overlay battle. */
-int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo;
+int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill;
 
 static uint64_t now_ms(void) {
     struct timespec t;
@@ -76,6 +76,12 @@ static uint64_t now_ms(void) {
  * Dipanggil dari kode HUD battle tiap kali digambar. Jeda panjang (battle baru,
  * dialog) memulai hitungan dari awal. Yang sudah habis (<= 0) tidak dihidupkan lagi. */
 void dsw_regen(uint32_t cur, uint32_t max, int rate) {
+    if (rate < 0) {
+        /* C Gauge: maksimumnya ada di tabel konstanta game, bukan di unit. */
+        const int16_t penuh = (int16_t)psp_read16(psp_read32(0x08C38D58u) + 20);
+        if (penuh > 0) psp_write_f32(cur, (float)penuh);
+        return;
+    }
     static struct { uint32_t addr; uint64_t tick, seen; } slot[8];
     static unsigned next;
     const uint64_t now = now_ms();
