@@ -228,3 +228,7 @@ putus atau muat data macet saat frame berat, nonaktifkan fungsi itu lebih dulu.
 Penggambaran di core lain: game memanggil sceGeDrawSync(0) tepat setelah mengirim
 daftar gambar, jadi menjalankan GE di thread lain tidak tumpang tindih dengan logika
 game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).
+
+## Clock CPU (config.ini `cpu_mhz`)
+- Log 25 Des: GPU hampir tidak ditunggu; waktu habis di logika game dan daftar gambar (CPU).
+- cpu_mhz=1785 menaikkan clock CPU lewat clkrst tanpa menurunkan GPU; bawaan 0. Belum diuji di Switch.
