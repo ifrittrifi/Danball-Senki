@@ -64,7 +64,7 @@ int psp_vblank_telat(void) {
 /* Saklar cheat (cheat.ini). Dipakai baris yang disisipkan switch/cheat_patches.cmake
  * ke salinan hasil terjemahan overlay battle. */
 int dsw_cheat_lp, dsw_cheat_bp, dsw_cheat_tension, dsw_cheat_ammo, dsw_cheat_skill,
-    dsw_cheat_regen_ammo;
+    dsw_cheat_regen_ammo, dsw_cheat_cooldown;
 
 static uint64_t now_ms(void) {
     struct timespec t;

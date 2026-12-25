@@ -43,8 +43,13 @@ disisipkan di 08CF0260 (s1 = unit, s0 = slot, s2 = magasin), hanya untuk unit HU
 Persen dari magasin per detik, minimal 1 peluru. Diuji di PC: terpakai 1 kembali 0.
 Ganti senjata di battle: tombol bawah (D-pad); tembak: kotak.
 
-Isi ulang (cooldown) jurus: tempatnya belum ditemukan lewat pembacaan kode. Butuh
-tiga dump battle (L+R+Minus): sebelum jurus, saat sedang isi ulang, sesudah selesai.
+## Regen cooldown jurus (`regen_cooldown`)
+Bar isi ulang di bawah ikon R = float objek menu jurus +712 (hitung mundur, 60 per detik, bar penuh
+1200; jurus yang diuji mulai dari 660). Dikurangi di 08CA105C; disisipi di 08CA10A4 (f12 = pengurangan
+frame ini). Persen = bagian bar penuh yang ditambahkan tiap detik di atas pemulihan asli:
+5 = dua kali lebih cepat, 100 = sekitar 1 detik. Diuji di PC (10: 180 per detik, asli 60).
+Memakai jurus di simulasi: pedang, dekati musuh yang dikunci sampai tanda larangan merah hilang,
+tekan R lalu tombol muka. Kode 3 dari 08CA51B0 = C Gauge kurang, 2 = senjata tidak cocok.
 
 ## Toko (`unlock_all_in_shop`) dan urutan part (`all_parts_in_inventory`)
 Toko: 0x170A pasangan {0, penanda} mulai state+0x19E32; di save uji 645 sudah terbuka.

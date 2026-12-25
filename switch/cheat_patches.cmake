@@ -88,5 +88,8 @@ function(apply_cheats list_var out_dir)
     # s2 = isi magasin) kurangi peluru terpakai.
     cheat_patch(s ${out_dir} 08D56984 dsw_cheat_regen_ammo "dsw_hud_unit = r_s5")
     cheat_patch(s ${out_dir} 08CF0260 dsw_cheat_regen_ammo "dsw_regen_ammo(r_s1, r_s0, (int)r_s2, dsw_cheat_regen_ammo)")
+    # Bar isi ulang jurus (menu +712, penuh 1200): di 08CA10A4, f12 = pengurangan frame ini.
+    # Diperbesar supaya tiap detik tambah pulih regen_cooldown persen.
+    cheat_patch(s ${out_dir} 08CA10A4 dsw_cheat_cooldown "psp_cpu.f[12] *= 1.0f + (float)dsw_cheat_cooldown / 5.0f")
     set(${list_var} ${s} PARENT_SCOPE)
 endfunction()
