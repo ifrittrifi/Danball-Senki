@@ -61,7 +61,8 @@ static uint64_t now_ms(void) {
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
 }
 
-/* Tambah `rate` ke nilai di `cur` tiap satu detik, tidak melebihi nilai di `max`.
+/* Tambah `rate` persen dari nilai di `max` ke nilai di `cur` tiap satu detik, tidak
+ * melebihi nilai di `max`.
  * Dipanggil dari kode HUD battle tiap kali digambar. Jeda panjang (battle baru,
  * dialog) memulai hitungan dari awal. Yang sudah habis (<= 0) tidak dihidupkan lagi. */
 void dsw_regen(uint32_t cur, uint32_t max, int rate) {
@@ -80,5 +81,6 @@ void dsw_regen(uint32_t cur, uint32_t max, int rate) {
     if (now - slot[i].tick < 1000) return;
     slot[i].tick += 1000;
     const float v = psp_read_f32(cur), m = psp_read_f32(max);
-    if (v > 0.0f && v < m) psp_write_f32(cur, v + (float)rate < m ? v + (float)rate : m);
+    const float add = m * (float)rate / 100.0f;
+    if (v > 0.0f && v < m) psp_write_f32(cur, v + add < m ? v + add : m);
 }

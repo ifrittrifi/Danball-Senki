@@ -25,3 +25,7 @@ Daftar yang diminta:
 
 - `dump1.bin` dan `dump2.bin` saat battle (L + R + Minus), sebelum dan sesudah LP/BP berkurang.
 - Screenshot HUD battle yang menunjukkan bar yang dimaksud, dan angka uang saat itu.
+
+## Regen health dan baterai
+
+`regen_health` / `regen_battery` di cheat.ini = persen dari nilai maksimum per detik (0-100, 0 = mati).

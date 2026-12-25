@@ -120,6 +120,8 @@ static void apply_unlock(void) {
     if (cheat_partners && (n = dsw_unlock_partners())) fprintf(stderr, "cheat: unlock_all_partners menambah %d\n", n);
 }
 
+static int persen(int v) { return v < 0 ? 0 : v > 100 ? 100 : v; }
+
 /* cheat.ini di folder game; dibuat (semua mati) bila belum ada. */
 static void load_cheats(void) {
     FILE *f = fopen(DIR "cheat.ini", "r");
@@ -127,8 +129,8 @@ static void load_cheats(void) {
         char line[128];
         int v;
         while (fgets(line, sizeof line, f)) {
-            if (sscanf(line, " regen_health = %d", &v) == 1) dsw_cheat_lp = v;
-            if (sscanf(line, " regen_battery = %d", &v) == 1) dsw_cheat_bp = v;
+            if (sscanf(line, " regen_health = %d", &v) == 1) dsw_cheat_lp = persen(v);
+            if (sscanf(line, " regen_battery = %d", &v) == 1) dsw_cheat_bp = persen(v);
             char word[8];
             if (sscanf(line, " money = %d", &v) == 1) cheat_money = v;
             if (sscanf(line, " unlock_all_parts = %7s", word) == 1) cheat_unlock = is_true(word);
@@ -147,7 +149,8 @@ static void load_cheats(void) {
               "# unlock_all_skills: semua partner menguasai semua jurus. unlock_all_partners: 25 partner beserta LBX-nya.\n"
               "unlock_all_skills=false\n"
               "unlock_all_partners=false\n"
-              "# regen_health, regen_battery: jumlah yang pulih tiap detik (pemain), misalnya regen_health=10. 0 = mati.\n"
+              "# regen_health, regen_battery: persen dari nilai maksimum yang pulih tiap detik (pemain), 0-100.\n"
+              "# Misalnya regen_health=2 = 2% dari health maksimum per detik. 0 = mati.\n"
               "regen_health=0\n"
               "regen_battery=0\n"
               "# unlimited_tension, unlimited_ammo: true = tidak berkurang (berlaku juga untuk musuh), false = mati.\n"
@@ -157,7 +160,7 @@ static void load_cheats(void) {
     }
     fprintf(stderr, "cheat: money %d, unlock_all_parts %s, unlock_all_skills %s, unlock_all_partners %s\n", cheat_money,
             cheat_unlock ? "true" : "false", cheat_skills ? "true" : "false", cheat_partners ? "true" : "false");
-    fprintf(stderr, "cheat: regen_health %d, regen_battery %d, unlimited_tension %s, unlimited_ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
+    fprintf(stderr, "cheat: regen_health %d%%/detik, regen_battery %d%%/detik, unlimited_tension %s, unlimited_ammo %s\n", dsw_cheat_lp, dsw_cheat_bp,
             dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false");
 }
 

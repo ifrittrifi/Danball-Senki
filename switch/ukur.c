@@ -14,6 +14,7 @@ static psp_ukur_t g_frame, g_period;            /* keadaan di awal selang */
 static uint64_t g_frame_at, g_period_at, g_present, g_present_frame, g_present_period;
 static uint32_t g_fb;
 static unsigned g_fresh, g_lines;
+static uint64_t g_line_at;                     /* baris "lambat" terakhir ditulis */
 
 static double ms(uint64_t ns) { return (double)ns / 1e6; }
 
@@ -47,8 +48,11 @@ void ukur_frame(uint32_t fb, uint64_t present_ns) {
     g_fb = fb;
     g_fresh++;
     const uint64_t now = psp_ukur_ns();
-    if ((now - g_frame_at) / 1000000u >= AMBANG_MS && g_lines < BATAS_BARIS) {
+    /* Paling banyak satu baris per detik: tiap baris adalah tulisan ke SD, dan di battle
+     * berat hampir semua gambar lambat. */
+    if ((now - g_frame_at) / 1000000u >= AMBANG_MS && g_lines < BATAS_BARIS && now - g_line_at >= 1000000000ull) {
         g_lines++;
+        g_line_at = now;
         tulis("lambat:", &g_frame, now - g_frame_at, g_present - g_present_frame, 1);
     }
     if (now - g_period_at >= 5000000000ull) {
