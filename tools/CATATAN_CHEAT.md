@@ -38,7 +38,7 @@ Belum diuji di battle.
 Isi ulang (cooldown) jurus: tempatnya belum ditemukan lewat pembacaan kode. Butuh
 tiga dump battle (L+R+Minus): sebelum jurus, saat sedang isi ulang, sesudah selesai.
 
-## Toko (`unlock_all_shop`) dan urutan part (`unlock_all_parts`)
+## Toko (`unlock_all_in_shop`) dan urutan part (`all_parts_in_inventory`)
 Toko: 0x170A pasangan {0, penanda} mulai state+0x19E32; di save uji 645 sudah terbuka.
 Belum dilihat di layar toko.
 

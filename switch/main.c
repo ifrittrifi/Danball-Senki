@@ -108,15 +108,15 @@ static void apply_money(void) {
         psp_write32(state + 0x4C, (uint32_t)(cheat_money > 99999999 ? 99999999 : cheat_money));
 }
 
-/* unlock_all_parts: diperiksa sekitar sekali sedetik, agar berlaku juga setelah
+/* all_parts_in_inventory: diperiksa sekitar sekali sedetik, agar berlaku juga setelah
  * memuat save. Hasilnya ikut tersimpan bila game disimpan. */
 static int cheat_unlock, cheat_shop, cheat_skills, cheat_partners;
 static void apply_unlock(void) {
     static unsigned tick;
     if (++tick % 60) return;
     int n;
-    if (cheat_unlock && (n = dsw_unlock_parts())) fprintf(stderr, "cheat: unlock_all_parts menambah %d\n", n);
-    if (cheat_shop && (n = dsw_unlock_shop())) fprintf(stderr, "cheat: unlock_all_shop membuka %d\n", n);
+    if (cheat_unlock && (n = dsw_unlock_parts())) fprintf(stderr, "cheat: all_parts_in_inventory menambah %d\n", n);
+    if (cheat_shop && (n = dsw_unlock_shop())) fprintf(stderr, "cheat: unlock_all_in_shop membuka %d\n", n);
     if (cheat_skills && (n = dsw_unlock_skills())) fprintf(stderr, "cheat: unlock_all_skills menambah %d\n", n);
     if (cheat_partners && (n = dsw_unlock_partners())) fprintf(stderr, "cheat: unlock_all_partners menambah %d\n", n);
 }
@@ -134,8 +134,8 @@ static void load_cheats(void) {
             if (sscanf(line, " regen_battery = %d", &v) == 1) dsw_cheat_bp = persen(v);
             char word[8];
             if (sscanf(line, " money = %d", &v) == 1) cheat_money = v;
-            if (sscanf(line, " unlock_all_parts = %7s", word) == 1) cheat_unlock = is_true(word);
-            if (sscanf(line, " unlock_all_shop = %7s", word) == 1) cheat_shop = is_true(word);
+            if (sscanf(line, " all_parts_in_inventory = %7s", word) == 1) cheat_unlock = is_true(word);
+            if (sscanf(line, " unlock_all_in_shop = %7s", word) == 1) cheat_shop = is_true(word);
             if (sscanf(line, " unlock_all_skills = %7s", word) == 1) cheat_skills = is_true(word);
             if (sscanf(line, " unlock_all_partners = %7s", word) == 1) cheat_partners = is_true(word);
             if (sscanf(line, " unlimited_tension = %7s", word) == 1) dsw_cheat_tension = is_true(word);
@@ -147,10 +147,10 @@ static void load_cheats(void) {
         fputs("# Cheat. Dibaca saat game dibuka.\n"
               "# money: uang dibuat tetap sebesar angka ini, misalnya money=99999999. 0 = mati.\n"
               "money=0\n"
-              "# unlock_all_parts: true = senjata, part inti, dan part LBX (sampai inventaris penuh) diberikan (ikut tersimpan).\n"
-              "unlock_all_parts=false\n"
-              "# unlock_all_shop: true = semua part dan item dibuka di toko, tetap harus dibeli (ikut tersimpan).\n"
-              "unlock_all_shop=false\n"
+              "# all_parts_in_inventory: true = senjata, part inti, dan part LBX (sampai inventaris penuh) diberikan (ikut tersimpan).\n"
+              "all_parts_in_inventory=false\n"
+              "# unlock_all_in_shop: true = semua part dan item dibuka di toko, tetap harus dibeli (ikut tersimpan).\n"
+              "unlock_all_in_shop=false\n"
               "# unlock_all_skills: semua partner menguasai semua jurus. unlock_all_partners: 25 partner beserta LBX-nya.\n"
               "unlock_all_skills=false\n"
               "unlock_all_partners=false\n"
@@ -165,9 +165,9 @@ static void load_cheats(void) {
               "unlimited_skill=false\n", f);
         fclose(f);
     }
-    fprintf(stderr, "cheat: money %d, unlock_all_parts %s, unlock_all_skills %s, unlock_all_partners %s\n", cheat_money,
+    fprintf(stderr, "cheat: money %d, all_parts_in_inventory %s, unlock_all_skills %s, unlock_all_partners %s\n", cheat_money,
             cheat_unlock ? "true" : "false", cheat_skills ? "true" : "false", cheat_partners ? "true" : "false");
-    fprintf(stderr, "cheat: unlock_all_shop %s\n", cheat_shop ? "true" : "false");
+    fprintf(stderr, "cheat: unlock_all_in_shop %s\n", cheat_shop ? "true" : "false");
     fprintf(stderr, "cheat: regen_health %d%%/detik, regen_battery %d%%/detik, unlimited_tension %s, unlimited_ammo %s, unlimited_skill %s\n", dsw_cheat_lp, dsw_cheat_bp,
             dsw_cheat_tension ? "true" : "false", dsw_cheat_ammo ? "true" : "false", dsw_cheat_skill ? "true" : "false");
 }

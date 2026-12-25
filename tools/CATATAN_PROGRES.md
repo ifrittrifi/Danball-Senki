@@ -5,7 +5,7 @@ Optimasi dan bug dijeda dulu; pekerjaan berikutnya: terjemahan Inggris
 
 ## Sudah dikerjakan
 - Simpanan hasil filter tekstur; filter dibagi ke 3 core (belum diuji di Switch).
-- Cheat di `cheat.ini`: `money`, `unlock_all_parts`, `unlock_all_skills`,
+- Cheat di `cheat.ini`: `money`, `all_parts_in_inventory`, `unlock_all_skills`,
   `unlock_all_partners`, `regen_health`, `regen_battery`, `unlimited_tension`,
   `unlimited_ammo`. Empat cheat pertama diuji di PC; cheat battle belum diuji.
 - Kilatan biru sebelum video dan layar merah setelah battle: teratasi.
