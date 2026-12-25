@@ -52,7 +52,7 @@ static PadState g_pad;
  * GPU hanya menampilkan gambar jadi, penggambarannya sendiri di CPU. */
 static void boost_off(void) { appletSetCpuBoostMode(ApmCpuBoostMode_Normal); }
 
-static int g_want_boost = 1, g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1, g_cpu_mhz = 0;
+static int g_want_boost = 1, g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
 
 static void load_config(void) {
     int scale = 3, texscale = 2;
@@ -64,7 +64,6 @@ static void load_config(void) {
             if (sscanf(line, " resolusi = %d", &v) == 1) scale = v;
             if (sscanf(line, " filter_tekstur = %d", &v) == 1) texscale = v;
             if (sscanf(line, " boost = %d", &v) == 1) g_want_boost = v;
-            if (sscanf(line, " cpu_mhz = %d", &v) == 1) g_cpu_mhz = v;
             if (sscanf(line, " video = %d", &v) == 1) g_want_video = v;
             if (sscanf(line, " vsync = %d", &v) == 1) g_want_vsync = v != 0;
             if (sscanf(line, " penajaman_video = %d", &v) == 1) g_want_sharpen = v != 0;
@@ -84,10 +83,7 @@ static void load_config(void) {
               "# vsync=0: tempo diatur jam game saja. 1: tampilan menunggu layar.\n"
               "vsync=0\n"
               "# boost: hanya berlaku bila GPU gagal dipakai. CPU dinaikkan ke 1,78 GHz.\n"
-              "boost=1\n"
-              "# cpu_mhz: clock CPU selama game, GPU tidak diturunkan. 0 = bawaan sistem (1020).\n"
-              "# Pilihan: 1224, 1581, 1785. Lebih tinggi = lebih lancar, tetapi lebih panas dan boros baterai.\n"
-              "cpu_mhz=0\n", f);
+              "boost=1\n", f);
         fclose(f);
     }
     psp_render_set_scale(scale);
@@ -110,33 +106,6 @@ static void apply_money(void) {
     const uint32_t state = psp_read32(0x08C38DE8u);
     if (state >= 0x08800000u && state < 0x09FE0000u)
         psp_write32(state + 0x4C, (uint32_t)(cheat_money > 99999999 ? 99999999 : cheat_money));
-}
-
-/* cpu_mhz: clock CPU lewat clkrst. Berbeda dari boost FastLoad, GPU tidak ikut turun.
- * Sistem mengembalikan clock saat dock atau keluar ke HOME, jadi diperiksa berkala. */
-static void set_cpu_hz(u32 hz) {
-    ClkrstSession s;
-    if (R_FAILED(clkrstInitialize())) return;
-    if (R_SUCCEEDED(clkrstOpenSession(&s, PcvModuleId_CpuBus, 3))) {
-        u32 now = 0;
-        clkrstGetClockRate(&s, &now);
-        if (now != hz) {
-            const Result rc = clkrstSetClockRate(&s, hz);
-            clkrstGetClockRate(&s, &now);
-            fprintf(stderr, "config: clock CPU %u MHz (0x%x)\n", now / 1000000, (unsigned)rc);
-        }
-        clkrstCloseSession(&s);
-    }
-    clkrstExit();
-}
-static void cpu_clock_off(void) { set_cpu_hz(1020000000u); }
-static void apply_cpu_clock(void) {
-    static unsigned tick;
-    static int armed;
-    if (g_cpu_mhz != 1224 && g_cpu_mhz != 1581 && g_cpu_mhz != 1785) return;
-    if (tick++ % 300) return;
-    if (!armed) { armed = 1; atexit(cpu_clock_off); }
-    set_cpu_hz((u32)g_cpu_mhz * 1000000u);
 }
 
 /* all_parts_in_inventory: diperiksa sekitar sekali sedetik, agar berlaku juga setelah
@@ -481,7 +450,7 @@ static void frame(int stopped) {
     }
 }
 
-static void on_vblank(void) { apply_cpu_clock(); apply_money(); apply_unlock(); frame(0); }
+static void on_vblank(void) { apply_money(); apply_unlock(); frame(0); }
 
 void psp_unimplemented(uint32_t addr, const char *what) {
     fprintf(stderr, "UNIMPLEMENTED at 0x%08X: %s\n", addr, what);
