@@ -18,6 +18,7 @@
 #include "psprecomp/hle.h"
 #include "psprecomp/render.h"
 #include "../ge_xform.h"
+#include "ge_cek.h"
 
 #include <time.h>
 #include <stdio.h>
@@ -220,6 +221,7 @@ static void run_list_inner(ge_queue *q) {
         /* 0x08.. (cached) dan 0x48.. (uncached) memori yang sama. */
         if (q->stall && !((q->list ^ q->stall) & PSP_ADDR_MASK)) break;   /* caught up to the CPU */
 
+        if (psp_ge_cek) ge_cek_catat(GE_CEK_DAFTAR, q->list, 4);
         uint32_t word = psp_read32(q->list);
         uint32_t cmd  = word >> 24;
         uint32_t arg  = word & 0x00FFFFFF;
@@ -240,6 +242,11 @@ static void run_list_inner(ge_queue *q) {
             psp_ukur.verts += count;
             psp_ukur.draws++;
             ge_draw_prim(&g_st, (int)type, (int)count);
+            if (psp_ge_cek) {                   /* rentang yang baru saja dibaca */
+                ge_cek_catat(GE_CEK_TITIK, g_st.read_v, g_st.read_vn);
+                ge_cek_catat(GE_CEK_INDEKS, g_st.read_i, g_st.read_in);
+                ge_cek_tekstur(g_st.reg);
+            }
             break;
         }
         case GE_BEZIER:
@@ -319,6 +326,7 @@ static void run_list_inner(ge_queue *q) {
             uint32_t src = (g_st.reg[0xB0] & 0xFFFFF0) | ((g_st.reg[0xB1] & 0x0F0000) << 8);
             uint32_t n = (arg & 0x3F) * 32;
             if (n > sizeof g_st.clut) n = sizeof g_st.clut;
+            if (psp_ge_cek && src) ge_cek_catat(GE_CEK_PALET, src, n);
             for (uint32_t k = 0; src && k < n; k++) g_st.clut[k] = psp_read8(src + k);
             {
                 static uint32_t loads;          /* never reset, so never reused */
@@ -367,6 +375,7 @@ static void enqueue(int head) {
      * returning, which is indistinguishable from the game's point of view
      * because every way it can observe progress -- ListSync, DrawSync -- then
      * reports completion. */
+    if (psp_ge_cek) ge_cek_kirim();
     run_list(q);
     psp_ret(q->id);
 }
@@ -384,8 +393,8 @@ static void hle_ListUpdateStallAddr(void) {
 
 /* Lists are complete by the time they are enqueued, so every sync succeeds
  * immediately. */
-static void hle_ListSync(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
-static void hle_DrawSync(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
+static void hle_ListSync(void) { if (psp_ge_cek) ge_cek_tunggu(); psp_ret(SCE_KERNEL_ERROR_OK); }
+static void hle_DrawSync(void) { if (psp_ge_cek) ge_cek_tunggu(); psp_ret(SCE_KERNEL_ERROR_OK); }
 
 static void hle_Break(void)    { psp_ret(SCE_KERNEL_ERROR_OK); }
 static void hle_Continue(void) { psp_ret(SCE_KERNEL_ERROR_OK); }

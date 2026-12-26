@@ -52,9 +52,10 @@ static PadState g_pad;
 static int g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
 
 static int g_want_profile;
+extern int psp_ge_cek;                       /* hle/ge_cek.c */
 
 static void load_config(void) {
-    int scale = 3, texscale = 2, profil = 1;
+    int scale = 3, texscale = 2, profil = 1, cek = 0;
     FILE *f = fopen(DIR "config.ini", "r");
     if (f) {
         char line[128];
@@ -65,6 +66,7 @@ static void load_config(void) {
             if (sscanf(line, " video = %d", &v) == 1) g_want_video = v;
             if (sscanf(line, " vsync = %d", &v) == 1) g_want_vsync = v != 0;
             if (sscanf(line, " profil = %d", &v) == 1) profil = v != 0;
+            if (sscanf(line, " cek_paralel = %d", &v) == 1) cek = v != 0;
             if (sscanf(line, " penajaman_video = %d", &v) == 1) g_want_sharpen = v != 0;
         }
         fclose(f);
@@ -82,7 +84,9 @@ static void load_config(void) {
               "# vsync=0: tempo diatur jam game saja. 1: tampilan menunggu layar.\n"
               "vsync=0\n"
               "# profil=1: catat fungsi mana yang memakan waktu CPU ke profil.txt. 0: mati.\n"
-              "profil=1\n", f);
+              "profil=1\n"
+              "# cek_paralel=1: catat di log apakah game aman digambar di core lain. Untuk diagnosa saja.\n"
+              "cek_paralel=0\n", f);
         fclose(f);
     }
     psp_render_set_scale(scale);
@@ -90,6 +94,8 @@ static void load_config(void) {
     fprintf(stderr, "config: filter_tekstur %d\n", texscale);
     fprintf(stderr, "config: resolusi %d, vsync %d\n", psp_render_scale(), g_want_vsync);
     g_want_profile = profil;
+    psp_ge_cek = cek;
+    if (cek) fprintf(stderr, "paralel: pengecek aktif\n");
 }
 
 extern void (*dsw_play_movie)(void);

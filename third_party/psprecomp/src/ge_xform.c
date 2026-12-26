@@ -385,6 +385,7 @@ static void sprite(batch *b, const cvert *a, const cvert *c, int through) {
 
 void ge_draw_prim(ge_state *g, int type, int count) {
     layout l;
+    g->read_vn = g->read_in = 0;
     if (!g->vaddr || !make_layout(g->reg[0x12], &l)) { g->unsupported += (uint64_t)count; return; }
     static const int isz[4] = { 0, 1, 2, 4 };
     uint32_t vbase = g->vaddr, ibase = g->iaddr;
@@ -440,6 +441,8 @@ void ge_draw_prim(ge_state *g, int type, int count) {
         }
     }
     flush(&b);
+    g->read_v = vbase; g->read_vn = top * (uint32_t)l.stride;
+    g->read_i = ibase; g->read_in = (uint32_t)count * (uint32_t)isz[l.idx];
     if (l.idx) g->iaddr = ibase + (uint32_t)count * (uint32_t)isz[l.idx];
     else       g->vaddr = vbase + top * (uint32_t)l.stride;
 }

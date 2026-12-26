@@ -42,3 +42,12 @@ segitiga belakang dibuang sebelum disalin; titik berindeks dipakai ulang. Keluar
 lama pada 20.000 perintah acak di PC (nilai NaN dianggap setara). Belum diukur di Switch.
 Profil 16:45 (CPU di-overclock pengguna) dibaca tanpa simbol.txt build itu: pemetaan dengan
 pergeseran alamat dari simbol lama, jadi angka bagian render/VFPU hanya perkiraan.
+
+## Rencana menggambar di core lain (2026-12-27)
+Log HLE uji PC (layar awal): tiap frame sceGeListEnQueue, lalu langsung sceGeDrawSync. Memindah
+penggambaran ke core lain dan tetap menunggu di DrawSync hampir tidak menghemat apa pun. Hemat hanya
+ada bila DrawSync tidak menunggu (ditunggu saat daftar berikutnya), dan itu aman hanya bila game
+tidak menimpa data gambar di antaranya. Pengecek: config.ini `cek_paralel=1` (hle/ge_cek.c), hasil
+di log baris "paralel:". Keputusan menunggu log dari battle di Switch.
+Yang juga harus aman sebelum pemisahan: callback GE dikirim dari utas utama, render_vk hanya dipakai
+satu utas pada satu waktu (display, block transfer, pool filter tekstur).
