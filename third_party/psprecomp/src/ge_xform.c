@@ -57,48 +57,112 @@ static void normalize(float v[3]) {
 }
 static float dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
+static float unit[256];                 /* i / 255, diisi sekali */
 static void rgbf(uint32_t c, float o[3]) {
-    o[0] = (float)(c & 255) / 255.0f; o[1] = (float)((c >> 8) & 255) / 255.0f; o[2] = (float)((c >> 16) & 255) / 255.0f;
+    o[0] = unit[c & 255]; o[1] = unit[(c >> 8) & 255]; o[2] = unit[(c >> 16) & 255];
 }
 
-static uint32_t light(const ge_state *g, const float wp[3], const float wn[3], uint32_t vcol, int has_col) {
-    const uint32_t *r = g->reg;
-    uint32_t upd = has_col ? (r[0x53] & 7) : 0;
-    float ma[3], md[3], out[3], amb[3];
-    rgbf((upd & 1) ? vcol : r[0x55], ma);
-    rgbf((upd & 2) ? vcol : r[0x56], md);
-    float alpha = (float)((upd & 1) ? vcol >> 24 : r[0x58] & 255);
-    rgbf(r[0x54], out);
-    rgbf(r[0x5C], amb);
-    for (int k = 0; k < 3; k++) out[k] += ma[k] * amb[k];
-    alpha = alpha * (float)(r[0x5D] & 255) / 255.0f;
+/* Semua yang tetap selama satu perintah gambar dihitung sekali di sini, bukan per titik. */
+typedef struct {
+    int type;
+    float pos[3], dir[3], la[3], ld[3];
+    float k0, k1, k2, cutoff, spot;
+    int power;                          /* cahaya difus berpangkat */
+} lamp;
 
+typedef struct {
+    int lit, nlamp, mode, from, need_n, flip_n;
+    uint32_t upd, col;
+    float ma[3], md[3], base[3], amb[3], alpha_m, alpha_a, shine;
+    lamp lamps[4];
+    float tw, th, su, sv, ou, ov, env0[3], env1[3];
+    int fog;
+    float fog_end, fog_slope;
+    float sx, sy, sz, cx, cy, cz, offx, offy;   /* viewport */
+} draw_ctx;
+
+static void setup(const ge_state *g, const layout *l, draw_ctx *x) {
+    const uint32_t *r = g->reg;
+    if (unit[255] == 0)
+        for (int i = 0; i < 256; i++) unit[i] = (float)i / 255.0f;
+    x->col = (r[0x55] & 0xFFFFFF) | ((r[0x58] & 255) << 24);
+    if (l->through) { x->need_n = 0; return; }
+    x->sx = F(0x42); x->sy = F(0x43); x->sz = F(0x44);
+    x->cx = F(0x45); x->cy = F(0x46); x->cz = F(0x47);
+    x->offx = (float)(r[0x4C] & 0xFFFF) / 16.0f;
+    x->offy = (float)(r[0x4D] & 0xFFFF) / 16.0f;
+    x->lit = r[0x17] & 1;
+    x->mode = r[0xC0] & 3;
+    x->from = (r[0xC0] >> 8) & 3;
+    x->need_n = x->lit || x->mode == 2 || (x->mode == 1 && x->from >= 2);
+    x->flip_n = r[0x51] & 1;
+    x->tw = (float)(1 << (r[0xB8] & 15)); x->th = (float)(1 << ((r[0xB8] >> 8) & 15));
+    x->su = F(0x48); x->sv = F(0x49); x->ou = F(0x4A); x->ov = F(0x4B);
+    if (x->mode == 2) {
+        int lu = r[0xC1] & 3, lv = (r[0xC1] >> 8) & 3;
+        for (int k = 0; k < 3; k++) { x->env0[k] = F(0x63 + lu * 3 + k); x->env1[k] = F(0x63 + lv * 3 + k); }
+        normalize(x->env0); normalize(x->env1);
+    }
+    x->fog = r[0x1F] & 1;
+    x->fog_end = F(0xCD); x->fog_slope = F(0xCE);
+    if (!x->lit) return;
+    x->upd = l->c_off >= 0 ? (r[0x53] & 7) : 0;
+    rgbf(r[0x55], x->ma);
+    rgbf(r[0x56], x->md);
+    rgbf(r[0x54], x->base);
+    rgbf(r[0x5C], x->amb);
+    x->alpha_a = (float)(r[0x58] & 255);
+    x->alpha_m = (float)(r[0x5D] & 255);
+    x->shine = F(0x5B);
+    x->nlamp = 0;
     for (int i = 0; i < 4; i++) {
         if (!(r[0x18 + i] & 1)) continue;
-        int type = (r[0x5F + i] >> 8) & 3;
-        float l[3], att = 1.0f;
-        for (int k = 0; k < 3; k++) l[k] = F(0x63 + i * 3 + k);
-        if (type != 0) {
+        lamp *m = &x->lamps[x->nlamp++];
+        m->type = (r[0x5F + i] >> 8) & 3;
+        for (int k = 0; k < 3; k++) m->pos[k] = F(0x63 + i * 3 + k);
+        if (m->type == 0) normalize(m->pos);        /* arah tetap */
+        m->k0 = F(0x7B + i * 3); m->k1 = F(0x7C + i * 3); m->k2 = F(0x7D + i * 3);
+        for (int k = 0; k < 3; k++) m->dir[k] = F(0x6F + i * 3 + k);
+        normalize(m->dir);
+        m->cutoff = F(0x8B + i); m->spot = F(0x87 + i);
+        m->power = (r[0x5F + i] & 3) == 2;
+        rgbf(r[0x8F + i * 3], m->la);
+        rgbf(r[0x90 + i * 3], m->ld);
+    }
+}
+
+static uint32_t light(const draw_ctx *x, const float wp[3], const float wn[3], uint32_t vcol) {
+    float vc[3];
+    const float *ma = x->ma, *md = x->md;
+    if (x->upd & 3) {
+        rgbf(vcol, vc);
+        if (x->upd & 1) ma = vc;
+        if (x->upd & 2) md = vc;
+    }
+    float alpha = (x->upd & 1) ? (float)(vcol >> 24) : x->alpha_a;
+    float out[3];
+    for (int k = 0; k < 3; k++) out[k] = x->base[k] + ma[k] * x->amb[k];
+    alpha = alpha * x->alpha_m / 255.0f;
+
+    for (int i = 0; i < x->nlamp; i++) {
+        const lamp *m = &x->lamps[i];
+        float l[3] = { m->pos[0], m->pos[1], m->pos[2] }, att = 1.0f;
+        if (m->type != 0) {
             for (int k = 0; k < 3; k++) l[k] -= wp[k];
             float d = sqrtf(dot(l, l));
-            float den = F(0x7B + i * 3) + F(0x7C + i * 3) * d + F(0x7D + i * 3) * d * d;
+            float den = m->k0 + m->k1 * d + m->k2 * d * d;
             att = den > 1e-6f ? 1.0f / den : 1.0f;
             if (att > 1.0f) att = 1.0f;
+            normalize(l);
         }
-        normalize(l);
-        if (type >= 2) {
-            float dir[3] = { F(0x6F + i * 3), F(0x70 + i * 3), F(0x71 + i * 3) };
-            normalize(dir);
-            float c = -dot(l, dir);
-            att *= c >= F(0x8B + i) ? powf(c > 0 ? c : 0, F(0x87 + i)) : 0.0f;
+        if (m->type >= 2) {
+            float c = -dot(l, m->dir);
+            att *= c >= m->cutoff ? powf(c > 0 ? c : 0, m->spot) : 0.0f;
         }
         float nl = dot(wn, l);
         if (nl < 0) nl = 0;
-        if ((r[0x5F + i] & 3) == 2) nl = powf(nl, F(0x5B));
-        float la[3], ld[3];
-        rgbf(r[0x8F + i * 3], la);
-        rgbf(r[0x90 + i * 3], ld);
-        for (int k = 0; k < 3; k++) out[k] += att * (la[k] * ma[k] + nl * ld[k] * md[k]);
+        if (m->power) nl = powf(nl, x->shine);
+        for (int k = 0; k < 3; k++) out[k] += att * (m->la[k] * ma[k] + nl * m->ld[k] * md[k]);
     }
     uint32_t c = 0;
     for (int k = 0; k < 3; k++) {
@@ -113,10 +177,9 @@ typedef struct { float x, y, z, w, u, v, fog; uint32_t rgba;     psp_vertex p;  
     int inside;             /* di dalam kedua bidang potong: tidak perlu dipotong */
 } cvert;
 
-static void fetch(const ge_state *g, const layout *l, uint32_t a, cvert *o) {
-    const uint32_t *r = g->reg;
+static void fetch(const ge_state *g, const layout *l, const draw_ctx *x, uint32_t a, cvert *o) {
     float p[3], n[3] = { 0, 0, 1 }, uv[2] = { 0, 0 };
-    uint32_t col = (r[0x55] & 0xFFFFFF) | ((r[0x58] & 255) << 24);
+    uint32_t col = x->col;
     int has_col = l->c_off >= 0;
     if (has_col) {
         uint32_t c = l->ct == 7 ? psp_read32(a + (uint32_t)l->c_off) : psp_read16(a + (uint32_t)l->c_off);
@@ -146,7 +209,8 @@ static void fetch(const ge_state *g, const layout *l, uint32_t a, cvert *o) {
     }
 
     for (int i = 0; i < 3; i++) p[i] = comp(a + (uint32_t)l->p_off, l->pt, i, 1.0f / 128, 1.0f / 32768);
-    if (l->n_off >= 0)
+    const int need_n = x->need_n;
+    if (need_n && l->n_off >= 0)
         for (int i = 0; i < 3; i++) n[i] = comp(a + (uint32_t)l->n_off, l->nt, i, 1.0f / 127, 1.0f / 32767);
     if (l->t_off >= 0) {
         uint32_t ta = a + (uint32_t)l->t_off;
@@ -165,17 +229,21 @@ static void fetch(const ge_state *g, const layout *l, uint32_t a, cvert *o) {
             if (w == 0) continue;
             float tp[3], tn[3];
             mul34(g->bone + i * 12, p, 1, tp);
-            mul34(g->bone + i * 12, n, 0, tn);
-            for (int k = 0; k < 3; k++) { sp[k] += w * tp[k]; sn[k] += w * tn[k]; }
+            for (int k = 0; k < 3; k++) sp[k] += w * tp[k];
+            if (need_n) {
+                mul34(g->bone + i * 12, n, 0, tn);
+                for (int k = 0; k < 3; k++) sn[k] += w * tn[k];
+            }
         }
         memcpy(p, sp, sizeof p); memcpy(n, sn, sizeof n);
     }
-    if (r[0x51] & 1) for (int k = 0; k < 3; k++) n[k] = -n[k];
-
-    float wp[3], wn[3], vp[3];
+    float wp[3], wn[3] = { 0, 0, 0 }, vp[3];
     mul34(g->world, p, 1, wp);
-    mul34(g->world, n, 0, wn);
-    normalize(wn);
+    if (need_n) {
+        if (x->flip_n) for (int k = 0; k < 3; k++) n[k] = -n[k];
+        mul34(g->world, n, 0, wn);
+        normalize(wn);
+    }
     mul34(g->view, wp, 1, vp);
     const float *m = g->proj;
     o->x = m[0] * vp[0] + m[4] * vp[1] + m[8]  * vp[2] + m[12];
@@ -183,40 +251,33 @@ static void fetch(const ge_state *g, const layout *l, uint32_t a, cvert *o) {
     o->z = m[2] * vp[0] + m[6] * vp[1] + m[10] * vp[2] + m[14];
     o->w = m[3] * vp[0] + m[7] * vp[1] + m[11] * vp[2] + m[15];
 
-    o->rgba = (r[0x17] & 1) ? light(g, wp, wn, col, has_col) : col;
+    o->rgba = x->lit ? light(x, wp, wn, col) : col;
 
-    float tw = (float)(1 << (r[0xB8] & 15)), th = (float)(1 << ((r[0xB8] >> 8) & 15));
-    int mode = r[0xC0] & 3;
-    if (mode == 1) {                                   /* texture matrix */
+    if (x->mode == 1) {                                /* texture matrix */
         float src[3] = { 0, 0, 0 }, t[3];
-        int from = (r[0xC0] >> 8) & 3;
-        if (from == 0) memcpy(src, p, sizeof src);
-        else if (from == 1) { src[0] = uv[0]; src[1] = uv[1]; }
-        else { memcpy(src, n, sizeof src); if (from == 2) normalize(src); }
+        if (x->from == 0) memcpy(src, p, sizeof src);
+        else if (x->from == 1) { src[0] = uv[0]; src[1] = uv[1]; }
+        else { memcpy(src, n, sizeof src); if (x->from == 2) normalize(src); }
         mul34(g->tgen, src, 1, t);
         float q = t[2] != 0 ? 1.0f / t[2] : 1.0f;
-        o->u = t[0] * q * tw; o->v = t[1] * q * th;
-    } else if (mode == 2) {                            /* environment map */
-        int lu = r[0xC1] & 3, lv = (r[0xC1] >> 8) & 3;
-        float a0[3] = { F(0x63 + lu * 3), F(0x64 + lu * 3), F(0x65 + lu * 3) };
-        float a1[3] = { F(0x63 + lv * 3), F(0x64 + lv * 3), F(0x65 + lv * 3) };
-        normalize(a0); normalize(a1);
-        o->u = (dot(a0, wn) + 1) * 0.5f * tw; o->v = (dot(a1, wn) + 1) * 0.5f * th;
+        o->u = t[0] * q * x->tw; o->v = t[1] * q * x->th;
+    } else if (x->mode == 2) {                         /* environment map */
+        o->u = (dot(x->env0, wn) + 1) * 0.5f * x->tw; o->v = (dot(x->env1, wn) + 1) * 0.5f * x->th;
     } else {
-        o->u = (uv[0] * F(0x48) + F(0x4A)) * tw;
-        o->v = (uv[1] * F(0x49) + F(0x4B)) * th;
+        o->u = (uv[0] * x->su + x->ou) * x->tw;
+        o->v = (uv[1] * x->sv + x->ov) * x->th;
     }
-    o->fog = (r[0x1F] & 1) ? (F(0xCD) + vp[2]) * F(0xCE) : 1.0f;
+    o->fog = x->fog ? (x->fog_end + vp[2]) * x->fog_slope : 1.0f;
 }
 
-static void project(const ge_state *g, const cvert *c, int through, psp_vertex *o) {
+static void project(const draw_ctx *x, const cvert *c, int through, psp_vertex *o) {
     if (through) {
         o->x = c->x; o->y = c->y; o->z = c->z; o->rhw = 1;
     } else {
         float iw = 1.0f / c->w;
-        o->x = c->x * iw * F(0x42) + F(0x45) - (float)(g->reg[0x4C] & 0xFFFF) / 16.0f;
-        o->y = c->y * iw * F(0x43) + F(0x46) - (float)(g->reg[0x4D] & 0xFFFF) / 16.0f;
-        o->z = c->z * iw * F(0x44) + F(0x47);
+        o->x = c->x * iw * x->sx + x->cx - x->offx;
+        o->y = c->y * iw * x->sy + x->cy - x->offy;
+        o->z = c->z * iw * x->sz + x->cz;
         o->rhw = iw;
     }
     o->u = c->u; o->v = c->v; o->fog = c->fog; o->rgba = c->rgba;
@@ -227,6 +288,7 @@ typedef struct {
     const ge_state *g;
     psp_draw_state st;
     int prim, n;
+    draw_ctx x;
     psp_vertex v[BATCH];
 } batch;
 
@@ -251,47 +313,62 @@ static void mix(const cvert *a, const cvert *b, float t, cvert *o) {
 }
 
 /* Proyeksikan sekali per titik: di strip satu titik dipakai sampai tiga segitiga. */
-static void prepare(const ge_state *g, cvert *c, int through) {
+static void prepare(const draw_ctx *x, cvert *c, int through) {
     c->inside = through || (plane(c, 0) >= 0 && plane(c, 1) >= 0);
-    if (c->inside) project(g, c, through, &c->p);
+    if (c->inside) project(x, c, through, &c->p);
+}
+
+static int culled(const ge_state *g, const psp_vertex *const *s, int n, int flip) {
+    float area = 0;
+    for (int i = 0; i < n; i++) {
+        const psp_vertex *a = s[i], *c = s[(i + 1) % n];
+        area += a->x * c->y - c->x * a->y;
+    }
+    if (flip) area = -area;
+    int cw = area > 0;                        /* clockwise on screen (y down) */
+    return (g->reg[0x9B] & 1) ? !cw : cw;
 }
 
 /* `flip` marks the odd triangles of a strip, whose winding is reversed. */
 static void triangle(batch *b, const cvert *a, const cvert *c1, const cvert *c2, int through, int flip) {
     const ge_state *g = b->g;
-    psp_vertex s[8];
-    int n = 3;
     const uint32_t flat = c2->rgba;
+    const int cull = !through && (g->reg[0x1D] & 1) && !(g->reg[0xD3] & 1);
+    const int smooth = g->reg[0x50] & 1;
     if (a->inside && c1->inside && c2->inside) {
-        s[0] = a->p; s[1] = c1->p; s[2] = c2->p;
-    } else {
-        cvert poly[8], tmp[8];
-        poly[0] = *a; poly[1] = *c1; poly[2] = *c2;
-        for (int which = 0; which < 2; which++) {
-            int m = 0;
-            for (int i = 0; i < n; i++) {
-                const cvert *p = &poly[i], *q = &poly[(i + 1) % n];
-                float dp = plane(p, which), dq = plane(q, which);
-                if (dp >= 0) tmp[m++] = *p;
-                if ((dp >= 0) != (dq >= 0)) mix(p, q, dp / (dp - dq), &tmp[m++]);
-            }
-            n = m;
-            if (n < 3) return;
-            memcpy(poly, tmp, (size_t)n * sizeof *poly);
+        /* Jalur umum: buang segitiga belakang sebelum menyalin apa pun. */
+        const psp_vertex *s[3] = { &a->p, &c1->p, &c2->p };
+        if (cull && culled(g, s, 3, flip)) return;
+        if (b->n + 3 > BATCH) flush(b);
+        psp_vertex *o = &b->v[b->n];
+        o[0] = a->p; o[1] = c1->p; o[2] = c2->p;
+        if (!smooth) o[0].rgba = o[1].rgba = o[2].rgba = flat;
+        b->n += 3;
+        return;
+    }
+    psp_vertex s[8];
+    const psp_vertex *sp[8];
+    int n = 3;
+    cvert poly[8], tmp[8];
+    poly[0] = *a; poly[1] = *c1; poly[2] = *c2;
+    for (int which = 0; which < 2; which++) {
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            const cvert *p = &poly[i], *q = &poly[(i + 1) % n];
+            float dp = plane(p, which), dq = plane(q, which);
+            if (dp >= 0) tmp[m++] = *p;
+            if ((dp >= 0) != (dq >= 0)) mix(p, q, dp / (dp - dq), &tmp[m++]);
         }
-        for (int i = 0; i < n; i++) project(g, &poly[i], through, &s[i]);
+        n = m;
+        if (n < 3) return;
+        memcpy(poly, tmp, (size_t)n * sizeof *poly);
     }
-    if (!(g->reg[0x50] & 1))
-        for (int i = 0; i < n; i++) s[i].rgba = flat;
-
-    if (!through && (g->reg[0x1D] & 1) && !(g->reg[0xD3] & 1)) {
-        float area = 0;
-        for (int i = 0; i < n; i++)
-            area += s[i].x * s[(i + 1) % n].y - s[(i + 1) % n].x * s[i].y;
-        if (flip) area = -area;
-        int cw = area > 0;                    /* clockwise on screen (y down) */
-        if ((g->reg[0x9B] & 1) ? !cw : cw) return;
+    for (int i = 0; i < n; i++) {
+        project(&b->x, &poly[i], through, &s[i]);
+        if (!smooth) s[i].rgba = flat;
+        sp[i] = &s[i];
     }
+    if (cull && culled(g, sp, n, flip)) return;
     for (int i = 1; i + 1 < n; i++) {
         if (b->n + 3 > BATCH) flush(b);
         b->v[b->n++] = s[0]; b->v[b->n++] = s[i]; b->v[b->n++] = s[i + 1];
@@ -301,8 +378,8 @@ static void triangle(batch *b, const cvert *a, const cvert *c1, const cvert *c2,
 static void sprite(batch *b, const cvert *a, const cvert *c, int through) {
     if (!through && (a->w <= 1e-5f || c->w <= 1e-5f || c->z < -c->w)) return;
     if (b->n + 2 > BATCH) flush(b);
-    project(b->g, a, through, &b->v[b->n]);
-    project(b->g, c, through, &b->v[b->n + 1]);
+    project(&b->x, a, through, &b->v[b->n]);
+    project(&b->x, c, through, &b->v[b->n + 1]);
     b->n += 2;
 }
 
@@ -317,8 +394,14 @@ void ge_draw_prim(ge_state *g, int type, int count) {
     b.st.reg = g->reg; b.st.clut = g->clut; b.st.serial = g->serial; b.st.clut_serial = g->clut_serial;
     b.prim = type == PSP_PRIM_SPRITES ? PSP_PRIM_SPRITES : PSP_PRIM_TRIANGLES;
 
+    setup(g, &l, &b.x);
     cvert q[3];
     uint32_t top = 0;
+    /* Titik berindeks dipakai berulang: simpan hasil olahannya selama perintah ini. */
+    enum { KEEP = 32 };
+    cvert kept[KEEP];
+    uint32_t tag[KEEP];
+    if (l.idx) memset(tag, 0xFF, sizeof tag);
     for (int i = 0; i < count; i++) {
         uint32_t k = (uint32_t)i;
         if (l.idx == 1)      k = psp_read8(ibase + (uint32_t)i);
@@ -326,8 +409,12 @@ void ge_draw_prim(ge_state *g, int type, int count) {
         else if (l.idx == 3) k = psp_read32(ibase + (uint32_t)i * 4);
         if (k + 1 > top) top = k + 1;
         cvert c;
-        fetch(g, &l, vbase + k * (uint32_t)l.stride, &c);
-        if (type != PSP_PRIM_SPRITES) prepare(g, &c, l.through);
+        if (l.idx && tag[k % KEEP] == k) c = kept[k % KEEP];
+        else {
+            fetch(g, &l, &b.x, vbase + k * (uint32_t)l.stride, &c);
+            if (type != PSP_PRIM_SPRITES) prepare(&b.x, &c, l.through);
+            if (l.idx) { kept[k % KEEP] = c; tag[k % KEEP] = k; }
+        }
         switch (type) {
         case PSP_PRIM_TRIANGLES:
             q[i % 3] = c;

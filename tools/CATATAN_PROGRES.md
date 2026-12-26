@@ -35,3 +35,10 @@ Sampel utas utama pada jendela berat: pemrosesan titik (ge_draw_prim) 14%, tidur
 emulasi VFPU sekitar 11%, muat tekstur 3%. Jalur operand VFPU tanpa prefix sekarang di-inline
 (hasil sama persis dengan yang lama untuk 2 juta operasi acak di PC). Belum diukur di Switch.
 Langkah besar yang tersisa: memindahkan pengolahan daftar gambar ke core lain (berisiko, belum dikerjakan).
+
+## Pengolahan titik dirampingkan (2026-12-27, ge_xform.c)
+Keadaan yang tetap dalam satu perintah gambar dihitung sekali; normal dilewati bila tidak dipakai;
+segitiga belakang dibuang sebelum disalin; titik berindeks dipakai ulang. Keluaran sama dengan yang
+lama pada 20.000 perintah acak di PC (nilai NaN dianggap setara). Belum diukur di Switch.
+Profil 16:45 (CPU di-overclock pengguna) dibaca tanpa simbol.txt build itu: pemetaan dengan
+pergeseran alamat dari simbol lama, jadi angka bagian render/VFPU hanya perkiraan.
