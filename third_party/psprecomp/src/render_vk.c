@@ -774,7 +774,16 @@ unsigned psp_vk_merged(void) {
 
 static uint64_t texture_hash(const uint32_t *px, size_t n) {
     uint64_t h = 0x9E3779B97F4A7C15ull ^ n;
-    for (size_t i = 0; i < n; i++) h = (h ^ px[i]) * 0x100000001B3ull;
+    uint64_t l[4] = { h, h ^ 0xA0761D6478BD642Full, h ^ 0xE7037ED1A0B428DBull, h ^ 0x8EBC6AF09C88C6E3ull };
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8)                     /* empat jalur: perkaliannya jalan bersamaan */
+        for (int k = 0; k < 4; k++) {
+            uint64_t v; memcpy(&v, px + i + 2 * k, 8);
+            l[k] = (l[k] ^ v) * 0x9E3779B97F4A7C15ull; l[k] ^= l[k] >> 29;
+        }
+    h = l[0];
+    for (int k = 1; k < 4; k++) { h = (h ^ l[k]) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
+    for (; i < n; i++) h = (h ^ px[i]) * 0x100000001B3ull;
     return h;
 }
 
@@ -885,9 +894,13 @@ static int upload_texture(gpu_tex *gt, const psp_texture_info *ti, int s) {
     int sent = 0;
     if (!gt->plain) {
         uint32_t *out = g_up[0];
-        for (int y = 0; y < ti->h * s; y++) {
-            const uint32_t *row = ti->px + (size_t)(y / s) * (size_t)ti->w;
-            for (int x = 0; x < ti->w * s; x++) *out++ = row[x / s];
+        const size_t wide = (size_t)ti->w * (size_t)s;
+        for (int y = 0; y < ti->h; y++) {          /* satu baris digandakan, lalu disalin */
+            const uint32_t *row = ti->px + (size_t)y * (size_t)ti->w;
+            uint32_t *first = out;
+            for (int x = 0; x < ti->w; x++)
+                for (int k = 0; k < s; k++) *out++ = row[x];
+            for (int k = 1; k < s; k++, out += wide) memcpy(out, first, wide * 4);
         }
         upload(&gt->im, g_up[0], 0, 0, ti->w * s, ti->h * s);
         gt->plain = 1;

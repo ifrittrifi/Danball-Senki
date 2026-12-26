@@ -23,3 +23,9 @@ switch/prof.c mengambil contoh posisi utas utama sekitar 300x per detik. Kolom `
 jendela ~5 detik dengan gambar baru di bawah 25 per detik. Butuh profil.txt + simbol.txt dari build
 yang sama. Logika catat dan tools/profil.py sudah diuji di PC dengan libnx tiruan; bagian libnx belum
 pernah jalan di Switch.
+
+## Muat tekstur (2026-12-26)
+Jeda saat ganti adegan (baris `lambat:` dengan `tekstur` 70-126 ms) ditekan: decode format 4/8/32 bit
+dikerjakan per potongan 16 byte, sidik isi memakai empat jalur, pembesaran polos menyalin per baris.
+Hasil decode sama persis dengan yang lama (diuji 1620 kombinasi di PC). Belum diukur di Switch.
+Yang paling berat di battle masih logika game (`lain`): butuh profil.txt + simbol.txt.
