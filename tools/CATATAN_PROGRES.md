@@ -17,3 +17,9 @@ Optimasi dan bug dijeda dulu; pekerjaan berikutnya: terjemahan Inggris
 - Layar gelap sebelum gameplay: butuh log + lama gelap dalam detik.
 - Cheat battle, pemakaian jurus saat battle, cheat regen bar, kamera bebas.
 - Unlock part di save 100%: sebagian model LBX tidak muat di inventori.
+
+## Pengukur CPU (profil.txt)
+switch/prof.c mengambil contoh posisi utas utama sekitar 300x per detik. Kolom `berat` hanya berisi
+jendela ~5 detik dengan gambar baru di bawah 25 per detik. Butuh profil.txt + simbol.txt dari build
+yang sama. Logika catat dan tools/profil.py sudah diuji di PC dengan libnx tiruan; bagian libnx belum
+pernah jalan di Switch.

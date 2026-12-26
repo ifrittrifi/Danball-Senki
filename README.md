@@ -75,6 +75,8 @@ Semua piksel selalu digambar GPU lewat Vulkan (tidak bisa diubah; baris `gpu=` d
 
 Nilai di `config.ini` yang sudah ada tidak diubah oleh versi baru; edit sendiri atau hapus berkasnya supaya dibuat ulang.
 
+`profil=1` (bawaan, juga bila barisnya tidak ada) mencatat fungsi yang memakan waktu CPU ke `profil.txt`, diperbarui tiap 30 detik. Baca dengan `python3 -I tools/profil.py profil.txt simbol.txt` memakai `simbol.txt` dari build yang sama (artifact `Danball-Senki-simbol`). `profil=0` mematikan.
+
 `filter_tekstur=1` mematikan filter (paling ringan). Tekstur di atas 256x256 dan yang terus berubah tidak difilter.
 
 `video=1` (bawaan): cutscene diputar, A/B/+ untuk melewati. Memakai FFmpeg (`switch-ffmpeg`, dibangun dengan GPL, jadi NRO-nya berlisensi GPL).

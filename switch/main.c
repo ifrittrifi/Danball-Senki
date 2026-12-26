@@ -16,6 +16,7 @@
 #include "video.h"
 #include "ukur.h"
 #include "crash.h"
+#include "prof.h"
 #include "unlock.h"
 #include "rpool.h"
 #include <psprecomp/overlay.h>
@@ -50,8 +51,10 @@ static PadState g_pad;
 /* config.ini di folder game; dibuat dengan nilai bawaan bila belum ada. */
 static int g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
 
+static int g_want_profile;
+
 static void load_config(void) {
-    int scale = 3, texscale = 2;
+    int scale = 3, texscale = 2, profil = 1;
     FILE *f = fopen(DIR "config.ini", "r");
     if (f) {
         char line[128];
@@ -61,6 +64,7 @@ static void load_config(void) {
             if (sscanf(line, " filter_tekstur = %d", &v) == 1) texscale = v;
             if (sscanf(line, " video = %d", &v) == 1) g_want_video = v;
             if (sscanf(line, " vsync = %d", &v) == 1) g_want_vsync = v != 0;
+            if (sscanf(line, " profil = %d", &v) == 1) profil = v != 0;
             if (sscanf(line, " penajaman_video = %d", &v) == 1) g_want_sharpen = v != 0;
         }
         fclose(f);
@@ -76,13 +80,16 @@ static void load_config(void) {
               "# penajaman_video=1: garis tepi video dipertegas. 0: apa adanya.\n"
               "penajaman_video=1\n"
               "# vsync=0: tempo diatur jam game saja. 1: tampilan menunggu layar.\n"
-              "vsync=0\n", f);
+              "vsync=0\n"
+              "# profil=1: catat fungsi mana yang memakan waktu CPU ke profil.txt. 0: mati.\n"
+              "profil=1\n", f);
         fclose(f);
     }
     psp_render_set_scale(scale);
     psp_vk_set_texture_scale(texscale);
     fprintf(stderr, "config: filter_tekstur %d\n", texscale);
     fprintf(stderr, "config: resolusi %d, vsync %d\n", psp_render_scale(), g_want_vsync);
+    g_want_profile = profil;
 }
 
 extern void (*dsw_play_movie)(void);
@@ -312,6 +319,7 @@ static void log_speed(void) {
         psp_io_read_stats(&read_ms, &read_kb);
         fprintf(stderr, "beban: baca SD %u KB dalam %u ms, detik ke-%u\n", read_kb, read_ms,
                 (unsigned)(armTicksToNs(now) / 1000000000u));
+        prof_window(fresh * 1000u < ms * 25u);
         present_ns = 0;
         since = now;
         frames = fresh = gap_ms = 0;
@@ -563,6 +571,7 @@ int main(void) {
         rpool_start();
         dsw_play_movie = play_movie;
         watchdog_start();
+        if (g_want_profile) prof_start(DIR "profil.txt");
         psp_dispatch(0x08806480);
         psp_threadman_set_realtime(1);   /* jam game = jam nyata: suara tidak putus */
         psp_threadman_run();
