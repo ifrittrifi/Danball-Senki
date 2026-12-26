@@ -52,6 +52,20 @@ int dsw_free_ok(void) {
     return 0;
 }
 
+/* Penulis huruf (0893CE98, 0893D02C): a0 = buffer {+4 kapasitas, +6 isi}, a1 = tujuan.
+ * Tiap huruf 64 byte; game tidak memeriksa kapasitas. */
+int dsw_text_room(void) {
+    const uint32_t box = psp_cpu.r[PSP_REG_A0];
+    if (!in_ram(box) || psp_read16(box + 6) < psp_read16(box + 4)) return 1;
+    psp_cpu.r[PSP_REG_V0] = psp_cpu.r[PSP_REG_A0 + 1];
+    static int logged;
+    if (logged < 8) {
+        logged++;
+        fprintf(stderr, "teks: kotak penuh (%u huruf), sisa huruf tidak digambar\n", (unsigned)psp_read16(box + 4));
+    }
+    return 0;
+}
+
 /* Loop tenggat di 0897B850: menunggu vblank sampai hitungan mencapai target (s5), dan
  * selalu minimal satu kali -- juga saat gambar sudah telat, sehingga sampai 16,7 ms
  * terbuang tiap gambar di battle berat. Hitungan >= target = telat. Pada tunggu

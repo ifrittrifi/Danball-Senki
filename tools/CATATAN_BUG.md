@@ -264,3 +264,12 @@ game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).
 - render_vk.c: gambar beruntun dengan pipeline, tekstur, scissor, dan konstanta yang sama
   digabung jadi satu vkCmdDraw. Jumlahnya di log: "gambar digabung". Belum diuji di Switch;
   bila gambar rusak atau urutannya salah, periksa flush_draw dulu.
+
+## Macet di lapangan: kotak teks meluber (macet_3, 26 Des)
+- Gejala: `MACET ... ra 08942DF0`, daftar objek tampilan berputar pada anggota 0.
+- Sebab: kotak berkapasitas 80 huruf diisi 92 huruf (64 byte per huruf), menimpa header heap
+  dan objek sesudahnya.
+- Perbaikan Switch (switch/cheat_patches.cmake): `fix_text_capacity` aktif lagi (minimal 128) dan
+  `fix_text_overflow` membuang huruf yang melewati kapasitas (log: `teks: kotak penuh`).
+- Harness PC (ISO di simulasi): battle dari save lolos, heap terpakai ~11 dari 18 MB.
+  Battle tutorial New Game, yang dulu macet dengan perbaikan lama (heap masih ~15 MB), belum diuji ulang.

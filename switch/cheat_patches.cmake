@@ -33,8 +33,8 @@ function(cheat_patch list_var out_dir addr flag code)
 endfunction()
 
 # Perbaikan tetap: kotak teks game berkapasitas pas untuk teks Jepang (5 atau 80 huruf).
-# Teks Inggris yang lebih panjang meluber dari buffer lalu crash, jadi tiap kapasitas
-# ditambah (| 0x80) di konstruktor dasarnya, fungsi 08939744.
+# Teks Inggris lebih panjang meluber dari buffer lalu crash/macet. Kapasitas di bawah 128
+# dinaikkan menjadi 128 di konstruktor dasarnya (08939744). Heap game kini 18 MB.
 function(fix_text_capacity list_var)
     set(sources ${${list_var}})
     set(anchor "/* 0893976C  ")
@@ -44,7 +44,7 @@ function(fix_text_capacity list_var)
         if(at EQUAL -1)
             continue()
         endif()
-        string(REPLACE "${anchor}" "r_s1 |= 0x80u;\n    ${anchor}" text "${text}")
+        string(REPLACE "${anchor}" "if (r_s1 < 128u) r_s1 = 128u;\n    ${anchor}" text "${text}")
         get_filename_component(base ${src} NAME)
         file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/textfix/${base} "${text}")
         list(REMOVE_ITEM sources ${src})
@@ -77,12 +77,42 @@ function(fix_dead_listener list_var out_dir)
     message(FATAL_ERROR "perbaikan crash: fungsi 0897589C tidak ditemukan")
 endfunction()
 
+# Pengaman untuk teks yang masih lebih panjang: dua fungsi penulis huruf ke buffer
+# (0893CE98, 0893D02C) berhenti saat kotak penuh (game/hooks.c), huruf lebihnya dibuang.
+function(fix_text_overflow list_var out_dir)
+    set(sources ${${list_var}})
+    set(total 0)
+    foreach(src ${sources})
+        file(READ ${src} text)
+        set(found FALSE)
+        foreach(addr 0893CE98 0893D02C)
+            set(old "void psp_func_${addr}(void) { ")
+            string(FIND "${text}" "${old}" at)
+            if(NOT at EQUAL -1)
+                string(REPLACE "${old}" "extern int dsw_text_room(void);\n${old}if (!dsw_text_room()) return; " text "${text}")
+                set(found TRUE)
+                math(EXPR total "${total} + 1")
+            endif()
+        endforeach()
+        if(found)
+            get_filename_component(base ${src} NAME)
+            file(WRITE ${out_dir}/${base} "${text}")
+            list(REMOVE_ITEM sources ${src})
+            list(APPEND sources ${out_dir}/${base})
+        endif()
+    endforeach()
+    if(NOT total EQUAL 2)
+        message(FATAL_ERROR "perbaikan teks: penulis huruf tidak ditemukan")
+    endif()
+    set(${list_var} ${sources} PARENT_SCOPE)
+endfunction()
+
 # Perintah C tidak boleh memakai ";" (pemisah daftar di CMake): satu pernyataan per baris.
 function(apply_cheats list_var out_dir)
     set(s ${${list_var}})
-    # DIMATIKAN: membuat game macet saat Battle Start (lihat tools/CATATAN_BUG.md).
-    # fix_text_capacity(s)
+    fix_text_capacity(s)
     fix_dead_listener(s ${out_dir})
+    fix_text_overflow(s ${out_dir})
     # HUD pemain, regen per detik. LP: sekarang +12, maksimum +8. BP: sekarang +396, maksimum +400.
     cheat_patch(s ${out_dir} 08D568C8 dsw_cheat_lp "dsw_regen(r_a1 + 12, r_a1 + 8, dsw_cheat_lp)")
     cheat_patch(s ${out_dir} 08D5692C dsw_cheat_bp "dsw_regen(r_s5 + 396, r_s5 + 400, dsw_cheat_bp)")
