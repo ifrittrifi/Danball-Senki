@@ -47,7 +47,7 @@ pergeseran alamat dari simbol lama, jadi angka bagian render/VFPU hanya perkiraa
 Log HLE uji PC (layar awal): tiap frame sceGeListEnQueue, lalu langsung sceGeDrawSync. Memindah
 penggambaran ke core lain dan tetap menunggu di DrawSync hampir tidak menghemat apa pun. Hemat hanya
 ada bila DrawSync tidak menunggu (ditunggu saat daftar berikutnya), dan itu aman hanya bila game
-tidak menimpa data gambar di antaranya. Pengecek: config.ini `cek_paralel=1` (hle/ge_cek.c), hasil
+tidak menimpa data gambar di antaranya. Pengecek aktif secara bawaan, matikan dengan `cek_paralel=0` (hle/ge_cek.c), hasil
 di log baris "paralel:". Keputusan menunggu log dari battle di Switch.
 Yang juga harus aman sebelum pemisahan: callback GE dikirim dari utas utama, render_vk hanya dipakai
 satu utas pada satu waktu (display, block transfer, pool filter tekstur).

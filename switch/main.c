@@ -55,7 +55,7 @@ static int g_want_profile;
 extern int psp_ge_cek;                       /* hle/ge_cek.c */
 
 static void load_config(void) {
-    int scale = 3, texscale = 2, profil = 1, cek = 0;
+    int scale = 3, texscale = 2, profil = 1, cek = 1;
     FILE *f = fopen(DIR "config.ini", "r");
     if (f) {
         char line[128];
@@ -85,8 +85,8 @@ static void load_config(void) {
               "vsync=0\n"
               "# profil=1: catat fungsi mana yang memakan waktu CPU ke profil.txt. 0: mati.\n"
               "profil=1\n"
-              "# cek_paralel=1: catat di log apakah game aman digambar di core lain. Untuk diagnosa saja.\n"
-              "cek_paralel=0\n", f);
+              "# cek_paralel=1: catat di log apakah game aman digambar di core lain (diagnosa). 0: mati.\n"
+              "cek_paralel=1\n", f);
         fclose(f);
     }
     psp_render_set_scale(scale);
