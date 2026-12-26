@@ -273,3 +273,11 @@ game kecuali DrawSync dibuat berbohong (data verteks bisa tertimpa saat dibaca).
   `fix_text_overflow` membuang huruf yang melewati kapasitas (log: `teks: kotak penuh`).
 - Harness PC (ISO di simulasi): battle dari save lolos, heap terpakai ~11 dari 18 MB.
   Battle tutorial New Game, yang dulu macet dengan perbaikan lama (heap masih ~15 MB), belum diuji ulang.
+
+## Subtitle cutscene diperbesar di port Switch (26 Des)
+- `fix_subtitle_capacity`: buffer 255 quad menjadi 640 di pengalokasi 089D9988, jadi 128 huruf
+  (5 lapis). Log: `teks: kotak subtitle diperbesar`.
+- Untuk port Switch, teks tidak perlu dipersingkat demi kapasitas (dialog dan subtitle <= 128 huruf).
+  Lebar baris (~310 satuan advance) tetap berlaku. ISO untuk PPSSPP tidak terpengaruh.
+- Diuji di harness PC dengan ISO di simulasi (teks Jepang): kotak terbentuk, New Game sampai
+  lapangan pertama tanpa heap rusak. Subtitle 64 huruf ISO terjemahan dan battle tutorial belum diuji.

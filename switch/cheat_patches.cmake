@@ -77,6 +77,29 @@ function(fix_dead_listener list_var out_dir)
     message(FATAL_ERROR "perbaikan crash: fungsi 0897589C tidak ditemukan")
 endfunction()
 
+# Subtitle cutscene: satu kotak berkapasitas 255 quad, 5 lapis per huruf (51 huruf). Pembuat
+# kotak memotong kapasitas ke 8 bit, jadi dinaikkan di pengalokasi buffer 089D9988
+# (kapasitasnya 16 bit): 255 menjadi 640 (128 huruf).
+function(fix_subtitle_capacity list_var)
+    set(sources ${${list_var}})
+    set(anchor "/* 089D999C  ")
+    foreach(src ${sources})
+        file(READ ${src} text)
+        string(FIND "${text}" "${anchor}" at)
+        if(at EQUAL -1)
+            continue()
+        endif()
+        string(REPLACE "${anchor}" "{ extern uint32_t dsw_quad_cap(uint32_t);\n      r_a1 = dsw_quad_cap(r_a1); }\n    ${anchor}" text "${text}")
+        get_filename_component(base ${src} NAME)
+        file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/textfix/${base} "${text}")
+        list(REMOVE_ITEM sources ${src})
+        list(APPEND sources ${CMAKE_CURRENT_BINARY_DIR}/textfix/${base})
+        set(${list_var} ${sources} PARENT_SCOPE)
+        return()
+    endforeach()
+    message(FATAL_ERROR "perbaikan teks: instruksi 089D999C tidak ditemukan")
+endfunction()
+
 # Pengaman untuk teks yang masih lebih panjang: dua fungsi penulis huruf ke buffer
 # (0893CE98, 0893D02C) berhenti saat kotak penuh (game/hooks.c), huruf lebihnya dibuang.
 function(fix_text_overflow list_var out_dir)
@@ -111,6 +134,7 @@ endfunction()
 function(apply_cheats list_var out_dir)
     set(s ${${list_var}})
     fix_text_capacity(s)
+    fix_subtitle_capacity(s)
     fix_dead_listener(s ${out_dir})
     fix_text_overflow(s ${out_dir})
     # HUD pemain, regen per detik. LP: sekarang +12, maksimum +8. BP: sekarang +396, maksimum +400.

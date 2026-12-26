@@ -66,6 +66,15 @@ int dsw_text_room(void) {
     return 0;
 }
 
+/* Jumlah quad yang diminta dari pengalokasi buffer (089D9988). Hanya kotak subtitle
+ * cutscene yang meminta 255. */
+uint32_t dsw_quad_cap(uint32_t n) {
+    if ((n & 0xFFFFu) != 255u) return n;
+    static int logged;
+    if (!logged++) fprintf(stderr, "teks: kotak subtitle diperbesar (255 -> 640 quad)\n");
+    return 640u;
+}
+
 /* Loop tenggat di 0897B850: menunggu vblank sampai hitungan mencapai target (s5), dan
  * selalu minimal satu kali -- juga saat gambar sudah telat, sehingga sampai 16,7 ms
  * terbuang tiap gambar di battle berat. Hitungan >= target = telat. Pada tunggu
