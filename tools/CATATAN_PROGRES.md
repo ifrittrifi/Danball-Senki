@@ -29,3 +29,9 @@ Jeda saat ganti adegan (baris `lambat:` dengan `tekstur` 70-126 ms) ditekan: dec
 dikerjakan per potongan 16 byte, sidik isi memakai empat jalur, pembesaran polos menyalin per baris.
 Hasil decode sama persis dengan yang lama (diuji 1620 kombinasi di PC). Belum diukur di Switch.
 Yang paling berat di battle masih logika game (`lain`): butuh profil.txt + simbol.txt.
+
+## Profil battle (2026-12-26, profil.txt dari build 09:25)
+Sampel utas utama pada jendela berat: pemrosesan titik (ge_draw_prim) 14%, tidur menunggu waktu 13%,
+emulasi VFPU sekitar 11%, muat tekstur 3%. Jalur operand VFPU tanpa prefix sekarang di-inline
+(hasil sama persis dengan yang lama untuk 2 juta operasi acak di PC). Belum diukur di Switch.
+Langkah besar yang tersisa: memindahkan pengolahan daftar gambar ke core lain (berisiko, belum dikerjakan).

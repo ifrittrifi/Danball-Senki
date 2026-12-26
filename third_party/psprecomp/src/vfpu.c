@@ -153,14 +153,7 @@ static void apply_st(int which, float v[4], int n) {
 
 /* Read a source operand. All four lanes of the register's row are fetched so
  * a swizzle can reach lanes beyond `size`. */
-static int get_src(int which, uint32_t vreg, int size, float out[4]) {
-    if (!g_prefix_set[which] && size >= 1 && size <= 4) {    /* no prefix: the lanes as they are */
-        const uint8_t *x = idx(vreg, size);
-        int i = 0;
-        for (; i < size; i++) out[i] = psp_cpu.v[x[i]];
-        for (; i < 4; i++) out[i] = 0.0f;
-        return size;
-    }
+static __attribute__((noinline)) int get_src_slow(int which, uint32_t vreg, int size, float out[4]) {
     int r[4];
     int n = psp_vfpu_regs(vreg, size, r);
     for (int i = 0; i < 4; i++) out[i] = i < n ? psp_cpu.v[r[i]] : 0.0f;
@@ -175,12 +168,16 @@ static int get_src(int which, uint32_t vreg, int size, float out[4]) {
     return n;
 }
 
-static void put_dst(uint32_t vreg, int size, const float in[4]) {
-    if (!g_prefix_set[2] && size >= 1 && size <= 4) {        /* no prefix: every lane, unsaturated */
-        const uint8_t *x = idx(vreg, size);
-        for (int i = 0; i < size; i++) psp_cpu.v[x[i]] = in[i];
-        return;
-    }
+/* Without a prefix (nearly every operation) the lanes are copied as they are. This runs for every
+ * operand, so it is inlined into each operation and only the prefixed case stays a call. */
+static inline __attribute__((always_inline)) int get_src(int which, uint32_t vreg, int size, float out[4]) {
+    if (__builtin_expect(g_prefix_set[which] || size < 1 || size > 4, 0)) return get_src_slow(which, vreg, size, out);
+    const uint8_t *x = idx(vreg, size);
+    for (int i = 0; i < 4; i++) out[i] = i < size ? psp_cpu.v[x[i]] : 0.0f;
+    return size;
+}
+
+static __attribute__((noinline)) void put_dst_slow(uint32_t vreg, int size, const float in[4]) {
     int r[4];
     int n = psp_vfpu_regs(vreg, size, r);
     const uint32_t d = g_prefix_set[2] ? g_prefix[2] : 0;
@@ -192,6 +189,12 @@ static void put_dst(uint32_t vreg, int size, const float in[4]) {
         else if (sat == 3) v = v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v);
         psp_cpu.v[r[i]] = v;
     }
+}
+
+static inline __attribute__((always_inline)) void put_dst(uint32_t vreg, int size, const float in[4]) {
+    if (__builtin_expect(g_prefix_set[2] || size < 1 || size > 4, 0)) { put_dst_slow(vreg, size, in); return; }
+    const uint8_t *x = idx(vreg, size);                       /* every lane, unsaturated */
+    for (int i = 0; i < size; i++) psp_cpu.v[x[i]] = in[i];
 }
 
 static void eat_prefixes(void) {
