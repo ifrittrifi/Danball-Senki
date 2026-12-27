@@ -456,6 +456,7 @@ static void read_back(target *t) {
                             .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
                             .imageExtent = { (uint32_t)t->stride, (uint32_t)t->rows, 1 } };
     vkCmdCopyImageToBuffer_(g.cmd[g.frame], from->image, VK_IMAGE_LAYOUT_GENERAL, g.stage[g.frame].buf, 1, &c);
+    psp_ukur.baca_balik++;
     submit(1);
     const uint32_t *px = (const uint32_t *)(const void *)map;
     const size_t rb = row_bytes(t);
