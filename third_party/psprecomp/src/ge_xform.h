@@ -7,7 +7,6 @@ typedef struct {
     uint32_t reg[256];
     float world[12], view[12], proj[16], tgen[12], bone[96];
     uint32_t vaddr, iaddr;
-    uint32_t read_v, read_vn, read_i, read_in;  /* memori yang dibaca perintah gambar terakhir */
     uint8_t clut[1024];
     uint32_t serial;
     uint32_t        clut_serial;

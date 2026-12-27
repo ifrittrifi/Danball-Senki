@@ -85,7 +85,7 @@ static void load_config(void) {
               "vsync=0\n"
               "# profil=1: catat fungsi mana yang memakan waktu CPU ke profil.txt. 0: mati.\n"
               "profil=1\n"
-              "# cek_paralel=1: catat di log apakah game aman digambar di core lain (diagnosa). 0: mati.\n"
+              "# cek_paralel=1: perkirakan di log hemat bila menggambar di core lain (diagnosa). 0: mati.\n"
               "cek_paralel=1\n", f);
         fclose(f);
     }

@@ -1,18 +1,19 @@
-/* Pengecek untuk rencana menggambar di core lain: apakah game menimpa data gambar
- * (daftar, titik, indeks, tekstur, palet) sebelum mengirim daftar berikutnya?
- * Hanya membaca memori game; tidak mengubah jalannya permainan. */
+/* Pengukur untuk rencana menggambar di core lain: berapa waktu yang akan dihemat, dihitung dari
+ * waktu nyata tiap potongan daftar gambar. Tidak mengubah jalannya permainan.
+ *
+ * Dua cara dihitung sekaligus:
+ *   aman  - core lain menggambar, game tetap menunggu di DrawSync/ListSync seperti di PSP.
+ *   tunda - game tidak menunggu di sana, baru menunggu saat mengirim daftar berikutnya. */
 #ifndef PSPRECOMP_GE_CEK_H
 #define PSPRECOMP_GE_CEK_H
 #include <stdint.h>
 
-enum { GE_CEK_DAFTAR, GE_CEK_TITIK, GE_CEK_INDEKS, GE_CEK_TEKSTUR, GE_CEK_PALET, GE_CEK_JENIS };
-
 extern int psp_ge_cek;               /* 1 = nyala (config.ini: cek_paralel) */
 
-void ge_cek_catat(int jenis, uint32_t addr, uint32_t len);
-void ge_cek_tekstur(const uint32_t *reg);
-void ge_cek_tunggu(void);            /* game menunggu gambar selesai: ambil sidik */
-void ge_cek_kirim(void);             /* game mengirim daftar baru: bandingkan */
-/* Untuk uji: jumlah frame yang datanya berubah, per jenis. */
-unsigned ge_cek_berubah(int jenis);
+/* Waktu dalam ns, jam monoton. */
+void ge_cek_jalan(uint64_t mulai, uint64_t selesai);   /* satu potongan daftar baru diolah */
+void ge_cek_tunggu(uint64_t kini);                     /* game menunggu gambar selesai */
+void ge_cek_kirim(uint64_t kini);                      /* game mengirim daftar baru */
+/* Untuk uji: total hemat (ns) sejak laporan terakhir; cara 0 = aman, 1 = tunda. */
+uint64_t ge_cek_hemat(int cara);
 #endif

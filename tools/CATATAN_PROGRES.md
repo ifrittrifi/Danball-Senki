@@ -49,5 +49,8 @@ penggambaran ke core lain dan tetap menunggu di DrawSync hampir tidak menghemat 
 ada bila DrawSync tidak menunggu (ditunggu saat daftar berikutnya), dan itu aman hanya bila game
 tidak menimpa data gambar di antaranya. Pengecek aktif secara bawaan, matikan dengan `cek_paralel=0` (hle/ge_cek.c), hasil
 di log baris "paralel:". Keputusan menunggu log dari battle di Switch.
+Hasil cek 2026-12-27 (battle di Switch): hanya data titik yang ditimpa (sampai 150/150 frame);
+daftar, indeks, tekstur, palet tetap. Cara tunda wajib menyalin titik. Pengecek timpa diganti
+pengukur perkiraan hemat (simulasi dua cara: aman dan tunda).
 Yang juga harus aman sebelum pemisahan: callback GE dikirim dari utas utama, render_vk hanya dipakai
 satu utas pada satu waktu (display, block transfer, pool filter tekstur).
