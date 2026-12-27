@@ -19,6 +19,7 @@
 #include "psprecomp/render.h"
 #include "../ge_xform.h"
 #include "ge_cek.h"
+#include "ge_kerja.h"
 
 #include <time.h>
 #include <stdio.h>
@@ -91,6 +92,7 @@ static struct {
 static struct { uint32_t signal, signal_arg, finish, finish_arg; int used; } g_gecb[MAX_GE_CALLBACKS];
 
 void psp_ge_reset(void) {
+    psp_ge_selesaikan();
     memset(g_gecb, 0, sizeof g_gecb);
     memset(g_queue, 0, sizeof g_queue);
     memset(g_hist, 0, sizeof g_hist);
@@ -108,6 +110,7 @@ void psp_ge_reset(void) {
 void psp_ge_init(void) { psp_ge_reset(); }
 
 void psp_ge_dump_stats(FILE *out) {
+    psp_ge_selesaikan();
     fprintf(out, "GE: %llu lists, %llu commands, %llu finishes\n",
             (unsigned long long)g_ge.lists,
             (unsigned long long)g_ge.commands,
@@ -167,10 +170,60 @@ static void matrix_data(float *m, int size, int num_reg, uint32_t arg) {
 /* sceGeSetCallback: PspGeCallbackData { signal_func, signal_arg, finish_func, finish_arg } */
 void psp_post_interrupt(uint32_t handler, uint32_t a0, uint32_t a1, uint32_t a2);
 
+/* Gambar di core lain (psp_ge_paralel_mulai). Thread penggambar tidak boleh menyentuh
+ * penjadwal game, jadi callback-nya ditampung dulu dan diambil oleh thread game. */
+static int g_paralel;
+#define MAX_TAMPUNG 128
+static struct { uint32_t handler, a0, a1, a2; } g_tampung[MAX_TAMPUNG];
+static int g_ntampung;
+
 static void raise_callback(const ge_queue *q, int finish, uint32_t value) {
     if (q->cbid < 0 || q->cbid >= MAX_GE_CALLBACKS || !g_gecb[q->cbid].used) return;
-    if (finish) psp_post_interrupt(g_gecb[q->cbid].finish, value, g_gecb[q->cbid].finish_arg, q->list);
-    else        psp_post_interrupt(g_gecb[q->cbid].signal, value, g_gecb[q->cbid].signal_arg, q->list);
+    const uint32_t handler = finish ? g_gecb[q->cbid].finish : g_gecb[q->cbid].signal;
+    const uint32_t arg = finish ? g_gecb[q->cbid].finish_arg : g_gecb[q->cbid].signal_arg;
+    if (!g_paralel) { psp_post_interrupt(handler, value, arg, q->list); return; }
+    ge_kerja_kunci();
+    const int n = g_ntampung;
+    if (n < MAX_TAMPUNG) {
+        g_tampung[n].handler = handler;
+        g_tampung[n].a0 = value;
+        g_tampung[n].a1 = arg;
+        g_tampung[n].a2 = q->list;
+        __atomic_store_n(&g_ntampung, n + 1, __ATOMIC_RELEASE);
+    } else
+        fprintf(stderr, "ge: antrean callback penuh, 0x%08X dibuang\n", handler);
+    ge_kerja_buka();
+}
+
+int psp_ge_ambil_interupsi(void) {
+    if (!__atomic_load_n(&g_ntampung, __ATOMIC_ACQUIRE)) return 0;
+    ge_kerja_kunci();
+    const int n = g_ntampung;
+    for (int i = 0; i < n; i++)
+        psp_post_interrupt(g_tampung[i].handler, g_tampung[i].a0, g_tampung[i].a1, g_tampung[i].a2);
+    g_ntampung = 0;
+    ge_kerja_buka();
+    return n;
+}
+
+/* Waktu thread game menunggu penggambar, untuk log. */
+static unsigned long long g_tunggu_ns;
+volatile int psp_ge_menunggu;
+
+void psp_ge_selesaikan(void) {
+    if (!g_paralel) return;
+    const uint64_t t0 = psp_ukur_ns();
+    psp_ge_menunggu = 1;
+    ge_kerja_tunggu();
+    psp_ge_menunggu = 0;
+    g_tunggu_ns += psp_ukur_ns() - t0;
+    psp_ge_ambil_interupsi();
+}
+
+unsigned psp_ge_tunggu_ms(void) {
+    const unsigned ms = (unsigned)(g_tunggu_ns / 1000000u);
+    g_tunggu_ns = 0;
+    return ms;
 }
 
 
@@ -193,9 +246,7 @@ static void ge_report(void) {
 static unsigned long long g_list_ns;      /* waktu CPU mengolah daftar gambar */
 
 unsigned psp_ge_list_ms(void) {
-    const unsigned ms = (unsigned)(g_list_ns / 1000000u);
-    g_list_ns = 0;
-    return ms;
+    return (unsigned)(__atomic_exchange_n(&g_list_ns, 0, __ATOMIC_RELAXED) / 1000000u);
 }
 
 static void run_list_inner(ge_queue *q);
@@ -206,7 +257,7 @@ static void run_list(ge_queue *q) {
     run_list_inner(q);
     clock_gettime(CLOCK_MONOTONIC, &b);
     const unsigned long long ns = (unsigned long long)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
-    g_list_ns += ns;
+    __atomic_fetch_add(&g_list_ns, ns, __ATOMIC_RELAXED);
     if (psp_ge_cek) ge_cek_jalan((uint64_t)a.tv_sec * 1000000000u + (uint64_t)a.tv_nsec,
                                  (uint64_t)b.tv_sec * 1000000000u + (uint64_t)b.tv_nsec);
     psp_ukur.list_ns += ns;
@@ -346,6 +397,26 @@ static void run_list_inner(ge_queue *q) {
 
 /* ---- the calls ----------------------------------------------------------- */
 
+/* Dipanggil di thread penggambar. Selama berjalan, list/stall/done hanya miliknya. */
+static void kerjakan(int i, uint32_t stall) {
+    ge_queue *q = &g_queue[i];
+    q->stall = stall;
+    if (!q->done) run_list(q);
+}
+
+int psp_ge_paralel_mulai(void) {
+    psp_ge_cek = 0;                   /* pengukur perkiraan hanya untuk satu thread */
+    g_paralel = ge_kerja_mulai(kerjakan);
+    return g_paralel;
+}
+
+void psp_ge_paralel_henti(void) {
+    if (!g_paralel) return;
+    psp_ge_selesaikan();
+    ge_kerja_henti();
+    g_paralel = 0;
+}
+
 static ge_queue *find_queue(uint32_t id) {
     for (int i = 0; i < MAX_QUEUES; i++)
         if (g_queue[i].used && g_queue[i].id == id) return &g_queue[i];
@@ -355,6 +426,7 @@ static ge_queue *find_queue(uint32_t id) {
 static void enqueue(int head) {
     /* (list, stall, cbid, arg) */
     ge_queue *q = NULL;
+    psp_ge_selesaikan();              /* daftar sebelumnya beres dulu: urutan dan slot aman */
     /* PES6PORT: a finished list's slot is free again. Without this the ninth
      * list ever enqueued was refused, and every one after it -- the game kept
      * running and nothing was drawn. A list still waiting at its stall
@@ -376,8 +448,10 @@ static void enqueue(int head) {
      * because every way it can observe progress -- ListSync, DrawSync -- then
      * reports completion. */
     if (psp_ge_cek) ge_cek_kirim(psp_ukur_ns());
-    run_list(q);
-    psp_ret(q->id);
+    const uint32_t id = q->id;
+    if (g_paralel) ge_kerja_kirim((int)(q - g_queue), q->stall);
+    else run_list(q);
+    psp_ret(id);
 }
 
 static void hle_ListEnQueue(void)     { enqueue(0); }
@@ -386,20 +460,25 @@ static void hle_ListEnQueueHead(void) { enqueue(1); }
 static void hle_ListUpdateStallAddr(void) {
     ge_queue *q = find_queue(psp_arg(0));
     if (!q) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
-    q->stall = psp_arg(1) & ~3u;
-    if (!q->done) run_list(q);          /* the new stall released more commands */
+    /* the new stall released more commands */
+    if (g_paralel) ge_kerja_kirim((int)(q - g_queue), psp_arg(1) & ~3u);
+    else {
+        q->stall = psp_arg(1) & ~3u;
+        if (!q->done) run_list(q);
+    }
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
 /* Lists are complete by the time they are enqueued, so every sync succeeds
  * immediately. */
-static void hle_ListSync(void) { if (psp_ge_cek) ge_cek_tunggu(psp_ukur_ns()); psp_ret(SCE_KERNEL_ERROR_OK); }
-static void hle_DrawSync(void) { if (psp_ge_cek) ge_cek_tunggu(psp_ukur_ns()); psp_ret(SCE_KERNEL_ERROR_OK); }
+static void hle_ListSync(void) { psp_ge_selesaikan(); if (psp_ge_cek) ge_cek_tunggu(psp_ukur_ns()); psp_ret(SCE_KERNEL_ERROR_OK); }
+static void hle_DrawSync(void) { psp_ge_selesaikan(); if (psp_ge_cek) ge_cek_tunggu(psp_ukur_ns()); psp_ret(SCE_KERNEL_ERROR_OK); }
 
-static void hle_Break(void)    { psp_ret(SCE_KERNEL_ERROR_OK); }
+static void hle_Break(void)    { psp_ge_selesaikan(); psp_ret(SCE_KERNEL_ERROR_OK); }
 static void hle_Continue(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 static void hle_SetCallback(void) {
+    psp_ge_selesaikan();
     const uint32_t p = psp_arg(0);
     for (int i = 0; i < MAX_GE_CALLBACKS; i++) {
         if (g_gecb[i].used) continue;
@@ -414,6 +493,7 @@ static void hle_SetCallback(void) {
     psp_ret(SCE_KERNEL_ERROR_NO_MEMORY);
 }
 static void hle_UnsetCallback(void) {
+    psp_ge_selesaikan();
     if (psp_arg(0) < MAX_GE_CALLBACKS) g_gecb[psp_arg(0)].used = 0;
     psp_ret(SCE_KERNEL_ERROR_OK);
 }

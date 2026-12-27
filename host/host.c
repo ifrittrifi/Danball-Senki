@@ -52,6 +52,7 @@ static void capture(const char *path) {
 /* DSW_DUMP=n: setelah n vblank, cetak status semua thread lalu berhenti. */
 static long g_dump_after, g_vblanks;
 static void on_vblank(void) {
+    psp_ge_selesaikan();                       /* penggambar beres sebelum layar dibaca */
     ++g_vblanks;
 #ifdef DSW_VULKAN
     if (g_vk) {                                /* what the presenter does */
@@ -134,6 +135,7 @@ int main(int argc, char **argv) {
     psp_dispatch(0x08806480);
     if (getenv("DSW_SCALE")) psp_render_set_scale(atoi(getenv("DSW_SCALE")));
     if (!getenv("DSW_SERIAL")) rpool_start();
+    if (getenv("DSW_PARALEL")) psp_ge_paralel_mulai();
 #ifdef DSW_VULKAN
     if (getenv("DSW_VK")) {
         const int k = psp_render_scale();

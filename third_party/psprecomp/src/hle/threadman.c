@@ -425,6 +425,7 @@ void psp_add_vblank_task(void (*fn)(void)) {
 
 /* Wake sleepers and fire alarms whose time has come. */
 static void timers_poll(void) {
+    psp_ge_ambil_interupsi();        /* callback dari thread penggambar */
     pending_fire();
     for (int i = 0; i < MAX_THREADS; i++) {
         psp_thread *t = &g_thread[i];
@@ -536,6 +537,9 @@ void psp_threadman_run(void) {
         }
         if (!alive) break;                        /* all threads finished */
         if (blocked) {
+            /* Mungkin yang ditunggu adalah callback dari penggambar yang belum selesai. */
+            psp_ge_selesaikan();
+            if (g_pending_count) continue;
             fprintf(stderr, "psprecomp: scheduler deadlock — every live thread is blocked\n");
             break;
         }

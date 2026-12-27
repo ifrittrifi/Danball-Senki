@@ -44,6 +44,7 @@ add_library(psprecomp STATIC
     src/hle/display.c
     src/hle/ge.c
     src/hle/ge_cek.c
+    src/hle/ge_kerja.c
     src/hle/sascore.c
     src/hle/iofilemgr.c
     src/hle/misc.c

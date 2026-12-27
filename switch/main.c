@@ -51,7 +51,7 @@ static PadState g_pad;
 /* config.ini di folder game; dibuat dengan nilai bawaan bila belum ada. */
 static int g_want_video = 1, g_want_vsync = 0, g_want_sharpen = 1;
 
-static int g_want_profile;
+static int g_want_profile, g_want_paralel = 1;
 extern int psp_ge_cek;                       /* hle/ge_cek.c */
 
 static void load_config(void) {
@@ -67,6 +67,7 @@ static void load_config(void) {
             if (sscanf(line, " vsync = %d", &v) == 1) g_want_vsync = v != 0;
             if (sscanf(line, " profil = %d", &v) == 1) profil = v != 0;
             if (sscanf(line, " cek_paralel = %d", &v) == 1) cek = v != 0;
+            if (sscanf(line, " paralel = %d", &v) == 1) g_want_paralel = v != 0;
             if (sscanf(line, " penajaman_video = %d", &v) == 1) g_want_sharpen = v != 0;
         }
         fclose(f);
@@ -85,7 +86,9 @@ static void load_config(void) {
               "vsync=0\n"
               "# profil=1: catat fungsi mana yang memakan waktu CPU ke profil.txt. 0: mati.\n"
               "profil=1\n"
-              "# cek_paralel=1: perkirakan di log hemat bila menggambar di core lain (diagnosa). 0: mati.\n"
+              "# paralel=1: menggambar di core lain (lebih lancar). 0: cara lama, satu core (bila ada crash/glitch).\n"
+              "paralel=1\n"
+              "# cek_paralel=1: hanya saat paralel=0, perkirakan di log hemat bila paralel dinyalakan. 0: mati.\n"
               "cek_paralel=1\n", f);
         fclose(f);
     }
@@ -94,8 +97,8 @@ static void load_config(void) {
     fprintf(stderr, "config: filter_tekstur %d\n", texscale);
     fprintf(stderr, "config: resolusi %d, vsync %d\n", psp_render_scale(), g_want_vsync);
     g_want_profile = profil;
-    psp_ge_cek = cek;
-    if (cek) fprintf(stderr, "paralel: pengecek aktif\n");
+    psp_ge_cek = cek && !g_want_paralel;
+    if (psp_ge_cek) fprintf(stderr, "paralel: pengecek aktif\n");
 }
 
 extern void (*dsw_play_movie)(void);
@@ -201,6 +204,7 @@ static void load_cheats(void) {
  * data game, jadi jangan dibagikan ke umum. */
 static void dump_memory(void) {
     static int n;                 /* dump1.bin, dump2.bin, ... supaya bisa dibandingkan */
+    psp_ge_selesaikan();
     char path[256];
     snprintf(path, sizeof path, DIR "dump%d.bin", ++n);
     FILE *f = fopen(path, "wb");
@@ -242,7 +246,7 @@ static void watchdog(void *arg) {
         if (still == 5 || still == 6) {
             const uint32_t *r = psp_cpu.r;
             fprintf(stderr, "MACET %us: %s%s, ra %08X sp %08X a0 %08X a1 %08X v0 %08X s0 %08X\n", still,
-                    g_in_present ? "saat menampilkan" : "di kode game", psp_vk_waiting ? " (menunggu GPU)" : "",
+                    g_in_present ? "saat menampilkan" : psp_ge_menunggu ? "menunggu penggambar" : "di kode game", psp_vk_waiting ? " (menunggu GPU)" : "",
                     r[PSP_REG_RA], r[PSP_REG_SP], r[PSP_REG_A0], r[PSP_REG_A1], r[PSP_REG_V0], r[PSP_REG_S0]);
             if (still == 6) {
                 psp_hle_dump_recent(stderr);
@@ -315,6 +319,9 @@ static void log_speed(void) {
         fprintf(stderr, "perf: %.1f fps tampil, %.1f gambar baru/detik, jeda terlama %u ms, filter tekstur %u kali %u ms\n",
                 frames * 1000.0 / (double)ms, fresh * 1000.0 / (double)ms, gap_ms, count, filter_ms);
         /* Ke mana waktunya habis. Daftar gambar sudah termasuk filter dan sebagian tunggu GPU. */
+        if (g_want_paralel)
+            fprintf(stderr, "beban: game menunggu penggambar %u ms (daftar gambar dikerjakan di core lain)\n",
+                    psp_ge_tunggu_ms());
         fprintf(stderr, "beban: dari %u ms, daftar gambar %u ms, tunggu GPU %u ms, tampilkan %u ms\n",
                 (unsigned)ms, psp_ge_list_ms(), vkp_gpu() ? psp_vk_wait_ms() : 0u,
                 (unsigned)(present_ns / 1000000u));
@@ -356,6 +363,7 @@ static void play_movie(void) {
     done = reads;
     static const video_io io = { vkp_video, audio_video_write, audio_video_queued,
                                  video_usec, video_sleep, video_stop };
+    psp_ge_selesaikan();      /* layar dipakai video */
     fprintf(stderr, "video: putar, posisi disc %lld\n", (long long)at);
     g_in_video = 1;
     psp_threadman_set_realtime(0);
@@ -460,6 +468,7 @@ static void frame(int stopped) {
     const u64 t0 = armGetSystemTick();
     u64 d = 0;
     if (stopped || fb != shown_fb || armTicksToNs(t0 - shown_at) >= 100000000ull) {
+        psp_ge_selesaikan();   /* penggambar hanya dipakai satu thread */
         g_in_present = 1;
         vkp_present(stopped);
         d = armTicksToNs(armGetSystemTick() - t0);
@@ -575,6 +584,11 @@ int main(void) {
         padInitializeDefault(&g_pad);
         psp_set_vblank_hook(on_vblank);
         rpool_start();
+        if (g_want_paralel) {
+            atexit(psp_ge_paralel_henti);      /* jalan lebih dulu daripada vkp_shutdown */
+            g_want_paralel = psp_ge_paralel_mulai();
+        }
+        fprintf(stderr, "gambar: %s\n", g_want_paralel ? "di core lain (paralel=1)" : "di core game (paralel=0)");
         dsw_play_movie = play_movie;
         watchdog_start();
         if (g_want_profile) prof_start(DIR "profil.txt");

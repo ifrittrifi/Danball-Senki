@@ -129,6 +129,14 @@ int      psp_display_format(void);     /* 0=565 1=5551 2=4444 3=8888 */
 void psp_ge_init(void);
 void psp_ge_register(void);
 void psp_ge_reset(void);
+/* Menggambar di core lain. mulai: 1 = aktif. selesaikan: tunggu gambar beres; wajib sebelum
+ * thread game memakai penggambar (menampilkan, video, dump). */
+int  psp_ge_paralel_mulai(void);
+void psp_ge_paralel_henti(void);
+void psp_ge_selesaikan(void);
+int  psp_ge_ambil_interupsi(void);
+unsigned psp_ge_tunggu_ms(void);
+extern volatile int psp_ge_menunggu;     /* untuk pencatat macet */
 void psp_ge_dump_stats(FILE *out);
 uint64_t psp_ge_command_count(void);
 uint64_t psp_ge_vertex_count(void);
