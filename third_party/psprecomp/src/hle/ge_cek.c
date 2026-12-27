@@ -1,6 +1,7 @@
 #include "ge_cek.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define LAPOR 150                    /* daftar per baris laporan */
 
@@ -12,6 +13,33 @@ static struct { uint64_t selesai, tunggu; } g_cara[2];
 static uint64_t g_gambar;            /* total waktu menggambar sejak mulai */
 static uint64_t g_awal_gambar, g_awal_tunggu[2];
 static unsigned g_daftar, g_potong, g_sync;
+
+static struct { uint64_t titik, idx, tulang, cahaya, datar, perintah, kecil, ns, ns_gpu; } g_prim;
+
+void ge_cek_prim(uint32_t vt, int cahaya, unsigned n, uint64_t ns, uint64_t ns_gpu) {
+    const int datar = (vt >> 23) & 1;
+    g_prim.titik += n;
+    if ((vt >> 11) & 3) g_prim.idx += n;
+    if (datar) g_prim.datar += n;
+    else {
+        if ((vt >> 9) & 3) g_prim.tulang += n;
+        if (cahaya) g_prim.cahaya += n;
+    }
+    g_prim.perintah++;
+    if (n <= 6) g_prim.kecil++;
+    g_prim.ns += ns;
+    g_prim.ns_gpu += ns_gpu;
+}
+
+static void lapor_prim(unsigned daftar) {
+    const double t = g_prim.titik ? (double)g_prim.titik : 1, p = g_prim.perintah ? (double)g_prim.perintah : 1;
+    fprintf(stderr, "olah: %.0f titik per daftar (berindeks %.0f%%, bertulang %.0f%%, bercahaya %.0f%%, 2D %.0f%%), "
+            "%.0f perintah gambar (kecil %.0f%%); olah titik %.1f ms, serahkan ke GPU %.1f ms\n",
+            t / daftar, 100 * g_prim.idx / t, 100 * g_prim.tulang / t, 100 * g_prim.cahaya / t, 100 * g_prim.datar / t,
+            p / daftar, 100 * g_prim.kecil / p,
+            (double)(g_prim.ns - g_prim.ns_gpu) / daftar / 1e6, (double)g_prim.ns_gpu / daftar / 1e6);
+    memset(&g_prim, 0, sizeof g_prim);
+}
 
 static uint64_t jam(int c, uint64_t kini) { return kini - g_gambar + g_cara[c].tunggu; }
 
@@ -48,6 +76,7 @@ void ge_cek_kirim(uint64_t kini) {
                 (double)(g_gambar - g_awal_gambar) / g_daftar / 1e6, (double)g_potong / g_daftar,
                 (double)g_sync / g_daftar, (double)ge_cek_hemat(0) / g_daftar / 1e6,
                 (double)ge_cek_hemat(1) / g_daftar / 1e6);
+        lapor_prim(g_daftar);
         g_awal_gambar = g_gambar;
         for (int c = 0; c < 2; c++) g_awal_tunggu[c] = g_cara[c].tunggu;
         g_daftar = g_potong = g_sync = 0;

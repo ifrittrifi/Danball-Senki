@@ -242,7 +242,12 @@ static void run_list_inner(ge_queue *q) {
             g_ge.vertices += count;
             psp_ukur.verts += count;
             psp_ukur.draws++;
-            ge_draw_prim(&g_st, (int)type, (int)count);
+            if (psp_ge_cek) {
+                const uint64_t t0 = psp_ukur_ns(), gpu0 = ge_ns_gpu;
+                ge_draw_prim(&g_st, (int)type, (int)count);
+                ge_cek_prim(g_st.reg[0x12], g_st.reg[0x17] & 1, count, psp_ukur_ns() - t0, ge_ns_gpu - gpu0);
+            } else
+                ge_draw_prim(&g_st, (int)type, (int)count);
             break;
         }
         case GE_BEZIER:

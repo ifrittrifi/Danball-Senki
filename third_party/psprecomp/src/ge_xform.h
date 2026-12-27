@@ -13,6 +13,10 @@ typedef struct {
     uint64_t unsupported;
 } ge_state;
 
+/* Waktu yang dipakai penggambar (backend), dijumlah terus; hanya diukur bila psp_ge_cek. */
+extern uint64_t ge_ns_gpu;
+extern int psp_ge_cek;
+
 /* Decode, transform and draw `count` vertices; advances vaddr/iaddr. */
 void ge_draw_prim(ge_state *g, int type, int count);
 

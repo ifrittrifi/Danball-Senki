@@ -3,6 +3,7 @@
 
 #include "ge_xform.h"
 #include "psprecomp/mem.h"
+#include "psprecomp/ukur.h"
 
 #include <math.h>
 #include <string.h>
@@ -292,8 +293,14 @@ typedef struct {
     psp_vertex v[BATCH];
 } batch;
 
+uint64_t ge_ns_gpu;
+
 static void flush(batch *b) {
-    if (b->n) psp_render_current()->draw(&b->st, b->prim, b->v, b->n);
+    if (b->n && psp_ge_cek) {
+        const uint64_t t0 = psp_ukur_ns();
+        psp_render_current()->draw(&b->st, b->prim, b->v, b->n);
+        ge_ns_gpu += psp_ukur_ns() - t0;
+    } else if (b->n) psp_render_current()->draw(&b->st, b->prim, b->v, b->n);
     b->n = 0;
 }
 

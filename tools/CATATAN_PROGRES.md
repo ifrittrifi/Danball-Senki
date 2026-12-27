@@ -54,3 +54,6 @@ daftar, indeks, tekstur, palet tetap. Cara tunda wajib menyalin titik. Pengecek 
 pengukur perkiraan hemat (simulasi dua cara: aman dan tunda).
 Yang juga harus aman sebelum pemisahan: callback GE dikirim dari utas utama, render_vk hanya dipakai
 satu utas pada satu waktu (display, block transfer, pool filter tekstur).
+
+Tambahan ukur (2026-12-27): baris log "olah:" (statistik titik, waktu olah vs serahkan ke GPU) dan
+baris "lr" di profil.txt (pemanggil panggilan sistem). Baca dengan simbol.txt dari build yang sama.
