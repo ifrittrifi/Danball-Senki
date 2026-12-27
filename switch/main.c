@@ -541,9 +541,49 @@ static int load_elf(const char *path, uint32_t *end) {
     return 0;
 }
 
+/* Log ditampung di memori dan ditulis ke SD oleh thread lain. Menulis langsung dari thread
+ * game menahan permainan puluhan ms tiap laporan, dan dua thread yang menulis tanpa
+ * penampung bisa merusak isi log. */
+static FILE *g_log;
+static Thread g_log_thread;
+static volatile int g_log_jalan;
+
+static void tulis_log(void *arg) {
+    (void)arg;
+    while (g_log_jalan) {
+        svcSleepThread(500000000ll);
+        fflush(g_log);
+    }
+}
+
+static void log_henti(void) {
+    if (!g_log_jalan) return;
+    g_log_jalan = 0;
+    threadWaitForExit(&g_log_thread);
+    threadClose(&g_log_thread);
+    fflush(g_log);
+}
+
+static void log_mulai(void) {
+    static char tampung[64 * 1024];
+    if (!freopen(DIR "Danball-Senki.log", "w", stderr)) return;
+    g_log = stderr;
+    g_log_jalan = 1;
+    if (R_SUCCEEDED(threadCreate(&g_log_thread, tulis_log, NULL, NULL, 0x8000, 0x2D, 2))) {
+        if (R_SUCCEEDED(threadStart(&g_log_thread))) {
+            setvbuf(stderr, tampung, _IOFBF, sizeof tampung);
+            atexit(log_henti);        /* didaftar paling awal, jadi jalan paling akhir */
+            return;
+        }
+        threadClose(&g_log_thread);
+    }
+    g_log_jalan = 0;
+    setvbuf(stderr, NULL, _IONBF, 0);
+}
+
 int main(void) {
     consoleInit(NULL);
-    if (freopen(DIR "Danball-Senki.log", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    log_mulai();
     crash_init(DIR "crash.bin");
     printf("Danball Senki W - uji boot\n");
     consoleUpdate(NULL);

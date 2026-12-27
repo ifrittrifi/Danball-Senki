@@ -71,3 +71,10 @@ baris "lr" di profil.txt (pemanggil panggilan sistem). Baca dengan simbol.txt da
 - Uji PC: `DSW_PARALEL=1` (dan `DSW_GE_LAMBAT=us` untuk memancing masalah urutan). Layar identik
   dengan cara lama pada dua pertarungan 3 lawan 3 dan menu, termasuk lewat Vulkan.
   Belum diuji di Switch.
+
+### Jeda berkala di battle (log pertama dengan paralel=1)
+
+- Battle berat: 28,2 gambar baru/detik (median), sebelumnya 18,7. Game hampir tidak menunggu penggambar.
+- Sekali per jendela log (~5 detik) ada satu frame ~83-90 ms. Dugaan: laporan ditulis ke SD
+  dari thread game. Sekarang stderr ditampung dan ditulis thread di core 2 tiap 0,5 detik;
+  pelacak crash memanggil fflush. Belum diverifikasi di Switch.

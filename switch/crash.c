@@ -82,7 +82,9 @@ void __libnx_exception_handler(ThreadExceptionDump *d) {
     }
     fprintf(stderr, "\n");
     game_trace();
+    fflush(stderr);
     save_memory();
+    fflush(stderr);
 }
 
 /* abort() (kehabisan memori, pemeriksaan gagal di pustaka atau driver grafis) tidak
@@ -94,7 +96,9 @@ void __wrap_abort(void) {
         const u64 from = (u64)(uintptr_t)__builtin_return_address(0);
         fprintf(stderr, "CRASH: abort() dipanggil dari +%lX\n", in_text(from) ? from - g_text : from);
         game_trace();
+        fflush(stderr);
         save_memory();
+        fflush(stderr);
     }
     __real_abort();
 }
