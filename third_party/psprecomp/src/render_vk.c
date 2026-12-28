@@ -660,7 +660,11 @@ static VkPipeline pipeline(uint32_t key) {
         .pDepthStencilState = &ds, .pColorBlendState = &cb, .pDynamicState = &dy,
         .layout = g.layout, .renderPass = g.pass };
     VkPipeline p = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines_(g.dev, g.h.cache, 1, &ci, NULL, &p) != VK_SUCCESS) {
+    const uint64_t t0 = psp_ukur_ns();
+    const VkResult made = vkCreateGraphicsPipelines_(g.dev, g.h.cache, 1, &ci, NULL, &p);
+    psp_ukur.pipeline_ns += psp_ukur_ns() - t0;
+    psp_ukur.pipelines++;
+    if (made != VK_SUCCESS) {
         fprintf(stderr, "vulkan: pipeline %06X failed\n", key);
         return VK_NULL_HANDLE;
     }

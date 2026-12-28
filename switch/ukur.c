@@ -25,14 +25,15 @@ static void tulis(const char *nama, const psp_ukur_t *a, uint64_t total, uint64_
     const uint64_t known = list + present + idle + sd;
     const double n = bagi ? (double)bagi : 1.0;
     fprintf(stderr, "%s %.1f ms = gambar %.1f (tekstur %.1f, unggah %.1f, tunggu GPU %.1f), tampil %.1f, "
-                    "SD %.1f, diam %.1f, lain %.1f | verteks %.0f, gambar %.0f, unggah %.0f (%.0f Kpx), filter %.0f, SD %.0f KB, baca balik %.0f\n",
+                    "SD %.1f, diam %.1f, lain %.1f | verteks %.0f, gambar %.0f, unggah %.0f (%.0f Kpx), filter %.0f, SD %.0f KB, baca balik %.0f, shader baru %.0f (%.1f ms)\n",
             nama, ms(total) / n, ms(list) / n, ms(b->decode_ns - a->decode_ns) / n,
             ms(b->upload_ns - a->upload_ns) / n, ms(b->wait_ns - a->wait_ns) / n, ms(present) / n, ms(sd) / n,
             ms(idle) / n, ms(total > known ? total - known : 0) / n,
             (double)(b->verts - a->verts) / n, (double)(b->draws - a->draws) / n,
             (double)(b->uploads - a->uploads) / n, (double)(b->upload_px - a->upload_px) / 1024.0 / n,
             (double)(b->filters - a->filters) / n, (double)(b->sd_bytes - a->sd_bytes) / 1024.0 / n,
-            (double)(b->baca_balik - a->baca_balik) / n);
+            (double)(b->baca_balik - a->baca_balik) / n,
+            (double)(b->pipelines - a->pipelines) / n, ms(b->pipeline_ns - a->pipeline_ns) / n);
 }
 
 void ukur_ulang(void) {

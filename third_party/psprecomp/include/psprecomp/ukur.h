@@ -13,6 +13,7 @@ typedef struct {
     uint64_t idle_ns;       /* semua thread game menunggu waktu: CPU menganggur */
     uint64_t sd_us, sd_bytes;
     uint64_t verts, draws, uploads, upload_px, filters;
+    uint64_t pipeline_ns, pipelines;   /* shader baru disiapkan */
     uint64_t baca_balik;    /* gambar GPU disalin ke CPU sambil ditunggu */
 } psp_ukur_t;
 

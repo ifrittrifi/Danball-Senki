@@ -5,8 +5,11 @@
 #include <mesabo2/mesabo2.h>
 #include <psprecomp/render.h>
 #include <psprecomp/render_vk.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <switch.h>
 
 uint32_t psp_display_framebuffer(void);
 uint32_t psp_display_stride(void);
@@ -47,9 +50,35 @@ static int saved_pipes;
 
 int vkp_gpu(void) { return gpu_on; }
 
+/* Menulis ke SD bisa puluhan milidetik, jadi selama bermain dikerjakan thread sendiri
+ * (core 2, prioritas rendah) supaya tampilan tidak ikut menunggu. */
+static Thread save_thread;
+static int save_started;
+static atomic_bool save_done;
+
+static void save_worker(void *arg) {
+    (void)arg;
+    mesabo2_pipeline_cache_save(&ctx, cache, CACHE_PATH);
+    atomic_store(&save_done, true);
+}
+
+static void save_join(void) {
+    if (!save_started) return;
+    threadWaitForExit(&save_thread);
+    threadClose(&save_thread);
+    save_started = 0;
+}
+
 static void save_cache(void) {
     if (!gpu_on || !cache || psp_vk_pipelines() == saved_pipes) return;
+    if (save_started && !atomic_load(&save_done)) return;    /* yang lama belum selesai */
+    save_join();
     saved_pipes = psp_vk_pipelines();
+    atomic_store(&save_done, false);
+    if (R_SUCCEEDED(threadCreate(&save_thread, save_worker, NULL, NULL, 0x10000, 0x3B, 2))) {
+        if (R_SUCCEEDED(threadStart(&save_thread))) { save_started = 1; return; }
+        threadClose(&save_thread);
+    }
     mesabo2_pipeline_cache_save(&ctx, cache, CACHE_PATH);
 }
 
@@ -210,7 +239,9 @@ void vkp_shutdown(void) {
     if (!ctx.device) return;
     if (p_vkDeviceWaitIdle) p_vkDeviceWaitIdle(ctx.device);
     if (gpu_on) {
+        save_join();
         save_cache();
+        save_join();
         psp_vk_shutdown();
         gpu_on = 0;
     }
