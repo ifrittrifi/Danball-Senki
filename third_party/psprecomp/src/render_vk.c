@@ -247,8 +247,42 @@ static void end_pass(void) {
     barrier();
 }
 
+/* Salinan ke RAM game yang menunggu GPU: ditulis begitu daftar perintahnya selesai. */
+#define MAX_COPIES 64
+static struct { psp_copy32 c; const uint8_t *map; } g_copies[MAX_COPIES];
+static int g_ncopies;
+
+static void finish_copies(void) {
+    for (int i = 0; i < g_ncopies; i++) {
+        const psp_copy32 *c = &g_copies[i].c;
+        const uint8_t *s = g_copies[i].map;
+        for (uint32_t y = 0; y < c->h; y++) {
+            const uint32_t d = c->dst + ((c->dy + y) * c->dw + c->dx) * 4;
+            for (uint32_t x = 0; x < c->w; x++, s += 4) {
+                uint32_t v; memcpy(&v, s, 4);
+                psp_write32(d + 4 * x, v);
+            }
+        }
+    }
+    g_ncopies = 0;
+    psp_ukur.baca_balik++;
+}
+
+/* Apakah [addr, addr+len) menyentuh tujuan salinan yang belum ditulis? */
+static int copy_pending_at(uint32_t addr, uint32_t len) {
+    const uint32_t a = addr & 0x1FFFFFFF;
+    for (int i = 0; i < g_ncopies; i++) {
+        const psp_copy32 *c = &g_copies[i].c;
+        const uint32_t lo = (c->dst & 0x1FFFFFFF) + (c->dy * c->dw + c->dx) * 4;
+        const uint32_t hi = lo + ((c->h - 1) * c->dw + c->w) * 4;
+        if (a < hi && lo < a + len) return 1;
+    }
+    return 0;
+}
+
 static void submit(int wait) {
     if (!g.recording) return;
+    if (g_ncopies) wait = 1;
     end_pass();
     barrier();
     const int f = g.frame;
@@ -263,6 +297,7 @@ static void submit(int wait) {
         wait_fence(f);
         vkResetFences_(g.dev, 1, &g.fence[f]);
         g.fence_pending[f] = 0;
+        if (g_ncopies) finish_copies();
     }
     g.frame = (f + 1) % FRAMES;
 }
@@ -921,6 +956,11 @@ static void vk_draw(const psp_draw_state *st, int prim, const psp_vertex *v, int
     const uint32_t *r = st->reg;
     const int fbfmt = r[0xD2] & 3, fbw = r[0x9D] & 0x7FC;
     if (!fbw) return;
+    if (g_ncopies && (r[0x1E] & 1)) {    /* teksturnya salinan yang belum ditulis? */
+        const uint32_t ta = (r[0xA0] & 0xFFFFF0) | ((r[0xA8] & 0x0F0000) << 8);
+        const int lh = (r[0xB8] >> 8) & 15;
+        if (copy_pending_at(ta, (r[0xA8] & 0x7FF) * (1u << (lh > 9 ? 9 : lh)) * 4)) submit(1);
+    }
     int x0 = r[0xD4] & 1023, y0 = (r[0xD4] >> 10) & 1023;
     int x1 = r[0xD5] & 1023, y1 = (r[0xD5] >> 10) & 1023;
     if (!r[0xD5]) { x1 = 479; y1 = 271; }
@@ -1200,6 +1240,48 @@ static void after_write(uint32_t addr, uint32_t len) {
         if (overlaps(&g.targets[i], vram_offset(addr), len)) sync_from_guest(&g.targets[i], 0);
 }
 
+/* Game memotong gambar buatan GPU menjadi banyak jalur tipis (tiap jalur digambar lalu
+ * disalin ke RAM). Menunggu GPU per jalur membuat jeda >100 ms, jadi salinannya direkam
+ * dulu dan ditunggu sekali. */
+static int gpu_copy(const psp_copy32 *c) {
+    if (!g.ready || !in_vram(c->src) || in_vram(c->dst) || !c->w || !c->h) return 0;
+    const uint32_t start = vram_offset(c->src) + (c->sy * c->sw + c->sx) * 4;
+    const uint32_t len = ((c->h - 1) * c->sw + c->w) * 4;
+    target *t = NULL;
+    for (int i = 0; i < MAX_TARGETS; i++) {
+        target *o = &g.targets[i];
+        if (!o->drawn || !overlaps(o, start, len)) continue;
+        if (t) return 0;
+        t = o;
+    }
+    if (!t || t->fmt != 3 || t->k != 1 || (uint32_t)t->stride != c->sw || start < t->off) return 0;
+    const uint32_t px = (start - t->off) / 4;
+    const uint32_t x = px % c->sw, y = px / c->sw;
+    if (x + c->w > c->sw || y + c->h > (uint32_t)t->rows) return 0;
+
+    sync_from_guest(t, 0);
+    if (g_ncopies == MAX_COPIES) submit(1);
+    size_t off;
+    uint8_t *map = take(g.stage, (size_t)c->w * (size_t)c->h * 4, &off);
+    if (!map) return 0;
+    end_pass();
+    barrier();
+    const VkBufferImageCopy r = { .bufferOffset = off,
+                                  .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                                  .imageOffset = { (int32_t)x, (int32_t)y, 0 },
+                                  .imageExtent = { c->w, c->h, 1 } };
+    vkCmdCopyImageToBuffer_(g.cmd[g.frame], t->color.image, VK_IMAGE_LAYOUT_GENERAL, g.stage[g.frame].buf, 1, &r);
+    barrier();
+    g_copies[g_ncopies].c = *c;
+    g_copies[g_ncopies].map = map;
+    g_ncopies++;
+    return 1;
+}
+
+static void gpu_copy_flush(void) {
+    if (g_ncopies) submit(1);
+}
+
 /* ---- the screen ---------------------------------------------------------- */
 
 static int display_target(uint32_t base, uint32_t stride, int fmt) {
@@ -1337,6 +1419,8 @@ int psp_vk_init(const psp_vk_host *host, int scale) {
     psp_render_set_backend(&backend);
     psp_render_before_read = before_read;
     psp_render_after_write = after_write;
+    psp_render_copy = gpu_copy;
+    psp_render_copy_flush = gpu_copy_flush;
     fprintf(stderr, "render: Vulkan (GPU), resolusi %d\n", g.scale);
     return 0;
 }
@@ -1350,6 +1434,8 @@ void psp_vk_shutdown(void) {
     g.ready = 0;
     psp_render_before_read = NULL;
     psp_render_after_write = NULL;
+    psp_render_copy = NULL;
+    psp_render_copy_flush = NULL;
     psp_render_select("software");
     for (int i = 0; i < MAX_TARGETS; i++) drop_target(i);
     for (int i = 0; i < MAX_DEPTHS; i++) destroy_image(&g.depths[i].depth);

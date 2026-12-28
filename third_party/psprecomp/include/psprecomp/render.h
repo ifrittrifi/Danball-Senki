@@ -63,6 +63,12 @@ void psp_render_set_backend(const psp_render_backend *b);
 extern void (*psp_render_before_read)(uint32_t addr, uint32_t len);
 extern void (*psp_render_after_write)(uint32_t addr, uint32_t len);
 
+/* Block transfer VRAM -> RAM yang disalin GPU tanpa langsung ditunggu. copy
+ * mengembalikan 1 bila ditangani; isi tujuan baru ada setelah copy_flush. */
+typedef struct { uint32_t src, sw, sx, sy, dst, dw, dx, dy, w, h; } psp_copy32;
+extern int  (*psp_render_copy)(const psp_copy32 *c);
+extern void (*psp_render_copy_flush)(void);
+
 /* Select a backend by name ("software", "null"). -1 if unknown. */
 int psp_render_select(const char *name);
 /* The active backend. Never NULL. */

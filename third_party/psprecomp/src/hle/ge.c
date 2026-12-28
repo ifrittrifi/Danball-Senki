@@ -132,6 +132,10 @@ uint64_t psp_ge_vertex_count(void)  { return g_ge.vertices; }
 
 uint64_t psp_ge_pixels(void) { return psp_render_pixels(); }
 
+static void copy_flush(void) {
+    if (psp_render_copy_flush) psp_render_copy_flush();
+}
+
 /* Copy a rectangle between two buffers (sceGuCopyImage). */
 static void block_transfer(uint32_t kick) {
     const uint32_t *r = g_st.reg;
@@ -141,6 +145,9 @@ static void block_transfer(uint32_t kick) {
     uint32_t dx = r[0xEC] & 1023, dy = (r[0xEC] >> 10) & 1023;
     uint32_t w = (r[0xEE] & 1023) + 1, h = ((r[0xEE] >> 10) & 1023) + 1;
     uint32_t bpp = (kick & 1) ? 4 : 2;
+    const psp_copy32 c = { src, sw, sx, sy, dst, dw, dx, dy, w, h };
+    if (bpp == 4 && psp_render_copy && psp_render_copy(&c)) { g_st.serial++; return; }
+    copy_flush();                   /* salinan CPU bisa membaca tujuan yang tertunda */
     if (psp_render_before_read)
         psp_render_before_read(src + (sy * sw + sx) * bpp, ((h - 1) * sw + w) * bpp);
     for (uint32_t y = 0; y < h; y++) {
@@ -255,6 +262,7 @@ static void run_list(ge_queue *q) {
     struct timespec a, b;
     clock_gettime(CLOCK_MONOTONIC, &a);
     run_list_inner(q);
+    copy_flush();                   /* sebelum game boleh menganggap daftar ini selesai */
     clock_gettime(CLOCK_MONOTONIC, &b);
     const unsigned long long ns = (unsigned long long)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
     __atomic_fetch_add(&g_list_ns, ns, __ATOMIC_RELAXED);
@@ -342,7 +350,7 @@ static void run_list_inner(ge_queue *q) {
              * goes on. sceGu's image copy queue uses it between copies, and
              * stopping there lost every copy after the first one. */
             if (cmd == GE_FINISH && q->synced) { q->synced = 0; q->skip_end = 1; break; }
-            if (cmd == GE_FINISH) { g_ge.finishes++; raise_callback(q, 1, arg & 0xFFFF); }
+            if (cmd == GE_FINISH) { g_ge.finishes++; copy_flush(); raise_callback(q, 1, arg & 0xFFFF); }
             q->done = 1;
             return;
 
@@ -350,7 +358,7 @@ static void run_list_inner(ge_queue *q) {
             {
                 const uint32_t how = (arg >> 16) & 0xFF;
                 if (how == 0x08) q->synced = 1;        /* never calls user code */
-                else if (how < 0x10 || how > 0x12) raise_callback(q, 0, arg & 0xFFFF);
+                else if (how < 0x10 || how > 0x12) { copy_flush(); raise_callback(q, 0, arg & 0xFFFF); }
             }
             q->signal_word = arg;
             /* END berikutnya milik sinyal ini, walau baru tiba setelah stall maju. */

@@ -232,6 +232,7 @@ static void dump_hang(void) {
 
 static volatile unsigned g_beat;          /* naik tiap frame */
 static volatile int g_in_present, g_in_video, g_watch_run;
+static int g_video_di_jendela;    /* untuk alat ukur */
 static Thread g_watch;
 
 /* Bila 5 detik tidak ada frame baru, catat di mana program berada. Dua contoh
@@ -332,7 +333,9 @@ static void log_speed(void) {
         psp_io_read_stats(&read_ms, &read_kb);
         fprintf(stderr, "beban: baca SD %u KB dalam %u ms, detik ke-%u\n", read_kb, read_ms,
                 (unsigned)(armTicksToNs(now) / 1000000000u));
-        prof_window(fresh * 1000u < ms * 25u);
+        /* "berat" = di bawah ~29 gambar/detik; jendela berisi video tidak dihitung. */
+        prof_window(!g_video_di_jendela && fresh * 1000u < ms * 29u);
+        g_video_di_jendela = 0;
         present_ns = 0;
         since = now;
         frames = fresh = gap_ms = 0;
@@ -364,6 +367,7 @@ static void play_movie(void) {
     static const video_io io = { vkp_video, audio_video_write, audio_video_queued,
                                  video_usec, video_sleep, video_stop };
     psp_ge_selesaikan();      /* layar dipakai video */
+    g_video_di_jendela = 1;
     fprintf(stderr, "video: putar, posisi disc %lld\n", (long long)at);
     g_in_video = 1;
     psp_threadman_set_realtime(0);

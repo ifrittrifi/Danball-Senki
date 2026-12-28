@@ -322,6 +322,8 @@ int psp_render_texture(const psp_draw_state *st, psp_texture_info *out) {
 
 void (*psp_render_before_read)(uint32_t addr, uint32_t len);
 void (*psp_render_after_write)(uint32_t addr, uint32_t len);
+int  (*psp_render_copy)(const psp_copy32 *c);
+void (*psp_render_copy_flush)(void);
 
 /* ---- per-draw state ------------------------------------------------------ */
 
